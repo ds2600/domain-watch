@@ -38,7 +38,10 @@ never overwrites an existing `.env` or `domains.txt`. It:
 
 ## 3. Configure
 
-Edit the real config files it just created at `/opt/domain-expiry-watch/`:
+Edit the real config files it just created at `/opt/domain-expiry-watch/`.
+Everything under that path is root-owned (`install.sh` enforces this on
+every run, so the service account can always read it regardless of who
+ran the install) — use `sudo` to edit these:
 
 **`.env`** — set your webhook URL:
 ```ini

@@ -42,6 +42,16 @@ if [[ "$SOURCE_DIR" != "$PREFIX" ]]; then
     "$SOURCE_DIR"/ "$PREFIX"/
 fi
 
+# rsync -a preserves the SOURCE tree's ownership (e.g. whoever `git clone`d
+# the repo), which can leave $PREFIX unreadable by the domainwatch service
+# user and crash the service at the systemd CHDIR step. None of this is
+# secret -- force it back to root-owned and world-readable/traversable so
+# any service user can run it, regardless of who owned the source checkout.
+chown -R root:root "$PREFIX"
+find "$PREFIX" -type d -exec chmod 755 {} +
+find "$PREFIX" -type f -exec chmod 644 {} +
+chmod 755 "$PREFIX/install.sh"
+
 mkdir -p "$PREFIX/data" "$PREFIX/logs"
 
 if [[ ! -f "$PREFIX/.env" ]]; then
