@@ -27,6 +27,8 @@ class Config:
     rdap_bootstrap_cache_hours: float
     rdap_timeout_seconds: float
     project_root: str
+    ignore_domain_checks: bool = False
+    ignore_ssl_checks: bool = False
     domains: list = field(default_factory=list)
 
 
@@ -52,12 +54,17 @@ def load_config(project_root: str) -> Config:
     def get(key: str, default: str) -> str:
         return os.environ.get(key, file_values.get(key, default))
 
+    def get_bool(key: str, default: bool) -> bool:
+        return get(key, str(default)).strip().lower() in ("1", "true", "yes", "on")
+
     webhook_url = get("CHAT_WEBHOOK_URL", "")
     threshold = int(get("WARNING_THRESHOLD_DAYS", "14"))
     timezone = get("TIMEZONE", "America/New_York")
     domains_file = get("DOMAINS_FILE", "domains.txt")
     bootstrap_cache_hours = float(get("RDAP_BOOTSTRAP_CACHE_HOURS", "24"))
     timeout_seconds = float(get("RDAP_TIMEOUT_SECONDS", "10"))
+    ignore_domain_checks = get_bool("IGNORE_DOMAIN_CHECKS", False)
+    ignore_ssl_checks = get_bool("IGNORE_SSL_CHECKS", False)
 
     cfg = Config(
         chat_webhook_url=webhook_url,
@@ -67,6 +74,8 @@ def load_config(project_root: str) -> Config:
         rdap_bootstrap_cache_hours=bootstrap_cache_hours,
         rdap_timeout_seconds=timeout_seconds,
         project_root=project_root,
+        ignore_domain_checks=ignore_domain_checks,
+        ignore_ssl_checks=ignore_ssl_checks,
     )
     cfg.domains = load_domains(os.path.join(project_root, domains_file))
     return cfg

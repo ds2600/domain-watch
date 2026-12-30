@@ -111,6 +111,33 @@ def test_ignore_domain_and_ignore_ssl_flags_are_independent(tmp_path):
     assert "ssl-only.com" in message and "SOON (5d)" in message
 
 
+def test_global_ignore_ssl_checks_overrides_every_domain(tmp_path):
+    # A domain with no per-line flag at all should still skip SSL entirely
+    # when IGNORE_SSL_CHECKS is set globally in .env.
+    (tmp_path / ".env").write_text(
+        "CHAT_WEBHOOK_URL=https://chat.googleapis.com/fake\n"
+        "WARNING_THRESHOLD_DAYS=14\n"
+        "IGNORE_SSL_CHECKS=true\n"
+    )
+    (tmp_path / "domains.txt").write_text("plain.com\n")
+    os.makedirs(tmp_path / "data", exist_ok=True)
+    os.makedirs(tmp_path / "logs", exist_ok=True)
+    with open(tmp_path / "data" / "rdap_bootstrap_cache.json", "w") as f:
+        json.dump(SAMPLE_BOOTSTRAP, f)
+
+    def fake_lookup(domain, bootstrap, timeout=10.0):
+        return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=5))
+
+    with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
+        with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=fake_lookup):
+            with mock.patch("domain_expiry_watch.cli.check_ssl") as ssl_mock:
+                with mock.patch("domain_expiry_watch.cli.send_webhook", return_value=True) as sent:
+                    cli.main([])
+
+    ssl_mock.assert_not_called()
+    assert "SOON (5d)" in sent.call_args[0][1]
+
+
 def test_clean_run_exit_code_zero(tmp_path):
     _write_project(tmp_path, "ok.com\n")
 

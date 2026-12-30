@@ -101,6 +101,18 @@ expired, on hold, SSL expired, domain soon, SSL soon) before calling
 `build_message` — `notify.py` itself doesn't know or care whether a row is
 about a domain or a certificate, it just renders what it's given.
 
+## Inspection mode (`--list`)
+
+`cli.py --list` is a separate code path (`_run_list`) that prints every
+`domains.txt` entry's current domain-expiry and SSL-cert dates as a plain
+table via `print()`, then exits. It does not go through the
+threshold/bucketing logic or `notify.py` at all — no Chat message is ever
+sent, `CHAT_WEBHOOK_URL` isn't required, and the exit code is always 0.
+It's for a human running it directly to see the full picture (including
+domains that are perfectly fine), not for automation. Respects the same
+per-entry and global ignore flags as the normal run, showing `ignored` in
+whichever column that disables.
+
 ## Config & secrets
 
 `domains.txt` (not secret — just a list of domains you own, committed to
@@ -108,10 +120,15 @@ the repo) holds the watch list, one domain per line. A line can end with
 `/ignore` (both checks), `/ignore-domain` (RDAP only), or `/ignore-ssl`
 (SSL only) to pause part or all of that domain's checks without deleting
 it from the file — `config.DomainEntry.ignore_domain`/`ignore_ssl` drive
-which checks `cli.py` actually runs per entry. `.env` (gitignored, never
-committed) holds the one real secret —
-`CHAT_WEBHOOK_URL` — plus non-secret tunables (`WARNING_THRESHOLD_DAYS`,
-`TIMEZONE`, cache/timeout overrides). `.env.example` is the committed
+which checks `cli.py` actually runs per entry. `IGNORE_DOMAIN_CHECKS`/
+`IGNORE_SSL_CHECKS` in `.env` are global kill switches for an entire check
+type across every domain, ORed into the per-entry flags via
+`cli._effective_ignores()` rather than replacing them — a domain is only
+actually checked if neither its own flag nor the global switch disables
+that check. `.env` (gitignored, never committed) holds the one real
+secret — `CHAT_WEBHOOK_URL` — plus non-secret tunables
+(`WARNING_THRESHOLD_DAYS`, `TIMEZONE`, cache/timeout overrides, the two
+`IGNORE_*_CHECKS` switches). `.env.example` is the committed
 template; `.gitignore` covers `.env*` broadly and un-ignores just the
 template.
 

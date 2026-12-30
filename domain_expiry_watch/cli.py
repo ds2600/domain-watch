@@ -9,7 +9,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import __version__
-from .config import load_config
+from .config import Config, load_config
 from .logging_conf import setup_logging
 from .notify import Row, build_message, send_webhook
 from .rdap import BootstrapUnavailableError, load_bootstrap, lookup_domain
@@ -23,11 +23,24 @@ from .threshold import (
 )
 
 INTER_DOMAIN_DELAY_SECONDS = 1.0
+LIST_FIELD_LIMIT = 40
 
 
 def _project_root() -> str:
     # domain_expiry_watch/cli.py -> domain_expiry_watch/ -> project root
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _effective_ignores(entry, config: Config) -> tuple:
+    """(ignore_domain, ignore_ssl) after folding in the global .env switches."""
+    return (
+        entry.ignore_domain or config.ignore_domain_checks,
+        entry.ignore_ssl or config.ignore_ssl_checks,
+    )
+
+
+def _truncate(s: str, limit: int = LIST_FIELD_LIMIT) -> str:
+    return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
 def main(argv=None) -> int:
@@ -36,6 +49,10 @@ def main(argv=None) -> int:
     )
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress console output (file log still written)")
     parser.add_argument("-v", "--verbose", action="count", default=0, help="increase verbosity (-v file debug, -vv console debug)")
+    parser.add_argument(
+        "--list", action="store_true",
+        help="print every domain's current domain/SSL expiration as a table and exit -- does not send a Chat alert",
+    )
     args = parser.parse_args(argv)
 
     root = _project_root()
@@ -43,6 +60,9 @@ def main(argv=None) -> int:
     logger.info("domain-expiry-watch v%s", __version__)
 
     config = load_config(root)
+
+    if args.list:
+        return _run_list(config, root, logger)
 
     if not config.chat_webhook_url:
         logger.critical("CHAT_WEBHOOK_URL is not set in .env — cannot send notifications")
@@ -52,7 +72,9 @@ def main(argv=None) -> int:
     for entry in config.domains:
         if entry.parse_error:
             logger.warning("domains.txt line %d: %s (skipping)", entry.line_no, entry.parse_error)
-        elif entry.fully_ignored:
+            continue
+        ignore_domain, ignore_ssl = _effective_ignores(entry, config)
+        if ignore_domain and ignore_ssl:
             logger.debug("Skipping fully ignored domain: %s", entry.domain)
         else:
             active_entries.append(entry)
@@ -87,9 +109,10 @@ def main(argv=None) -> int:
     rdap_calls_made = 0
     for entry in active_entries:
         domain = entry.domain
+        ignore_domain, ignore_ssl = _effective_ignores(entry, config)
 
-        if entry.ignore_domain:
-            logger.debug("Skipping domain-expiry check for %s (/ignore-domain)", domain)
+        if ignore_domain:
+            logger.debug("Skipping domain-expiry check for %s", domain)
         else:
             if rdap_calls_made > 0:
                 time.sleep(INTER_DOMAIN_DELAY_SECONDS)
@@ -137,8 +160,8 @@ def main(argv=None) -> int:
                 else:
                     logger.info("%s OK, expires in %d day(s) (%s)", domain, days, exp_str)
 
-        if entry.ignore_ssl:
-            logger.debug("Skipping SSL check for %s (/ignore-ssl)", domain)
+        if ignore_ssl:
+            logger.debug("Skipping SSL check for %s", domain)
         else:
             ssl_result = check_ssl(domain, timeout=config.rdap_timeout_seconds)
             if ssl_result.error or ssl_result.no_https:
@@ -177,6 +200,81 @@ def main(argv=None) -> int:
         logger.info("No warnings or failures today — nothing to send")
 
     return 1 if failed else 0
+
+
+def _run_list(config: Config, root: str, logger) -> int:
+    """--list: print every domain's current expiration dates. Local inspection
+    only -- never sends anything to Chat, and always exits 0."""
+    cache_path = os.path.join(root, "data", "rdap_bootstrap_cache.json")
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    try:
+        bootstrap = load_bootstrap(
+            cache_path, cache_hours=config.rdap_bootstrap_cache_hours, timeout=config.rdap_timeout_seconds
+        )
+    except BootstrapUnavailableError as exc:
+        logger.critical("%s", exc)
+        print(f"Could not load RDAP bootstrap registry: {exc}", file=sys.stderr)
+        return 1
+
+    tz = ZoneInfo(config.timezone)
+    rows = []
+    rdap_calls_made = 0
+
+    for entry in config.domains:
+        domain = entry.domain
+        if entry.parse_error:
+            rows.append((domain, "PARSE ERROR", "PARSE ERROR"))
+            continue
+
+        ignore_domain, ignore_ssl = _effective_ignores(entry, config)
+
+        if ignore_domain:
+            domain_display = "ignored"
+        else:
+            if rdap_calls_made > 0:
+                time.sleep(INTER_DOMAIN_DELAY_SECONDS)
+            rdap_calls_made += 1
+            result = lookup_domain(domain, bootstrap, timeout=config.rdap_timeout_seconds)
+            if result.error:
+                domain_display = _truncate(f"error: {result.error}")
+            else:
+                exp_str = result.expires_at.astimezone(tz).date().isoformat()
+                if result.at_risk_statuses:
+                    lapsed_str = minus_one_year(result.expires_at).astimezone(tz).date().isoformat()
+                    domain_display = _truncate(f"{lapsed_str} ({', '.join(result.at_risk_statuses)})")
+                else:
+                    domain_display = exp_str
+
+        if ignore_ssl:
+            ssl_display = "ignored"
+        else:
+            ssl_result = check_ssl(domain, timeout=config.rdap_timeout_seconds)
+            if ssl_result.no_https:
+                ssl_display = "no HTTPS"
+            elif ssl_result.error:
+                ssl_display = _truncate(f"error: {ssl_result.error}")
+            else:
+                ssl_display = ssl_result.expires_at.astimezone(tz).date().isoformat()
+
+        rows.append((domain, domain_display, ssl_display))
+
+    _print_table(("Domain", "Domain Expires", "SSL Expires"), rows)
+    return 0
+
+
+def _print_table(headers: tuple, rows: list) -> None:
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], len(cell))
+
+    def fmt(row):
+        return " | ".join(str(row[i]).ljust(widths[i]) for i in range(len(headers)))
+
+    print(fmt(headers))
+    print("-+-".join("-" * w for w in widths))
+    for row in rows:
+        print(fmt(row))
 
 
 if __name__ == "__main__":

@@ -50,7 +50,13 @@ ran the install) — use `sudo` to edit these:
 CHAT_WEBHOOK_URL=https://chat.googleapis.com/v1/spaces/AAAA.../messages?key=...&token=...
 WARNING_THRESHOLD_DAYS=14          # optional, defaults to 14
 TIMEZONE=America/New_York          # optional, defaults to America/New_York
+IGNORE_DOMAIN_CHECKS=false         # optional -- true disables RDAP checks for every domain
+IGNORE_SSL_CHECKS=false            # optional -- true disables SSL checks for every domain
 ```
+The two `IGNORE_*_CHECKS` settings are global kill switches for an entire
+check type, on top of (not instead of) the per-domain `/ignore*` flags
+below — e.g. useful if you temporarily don't care about SSL at all and
+don't want to add `/ignore-ssl` to every line in `domains.txt`.
 
 **`domains.txt`** — your watch list, one domain per line. A flag after the
 domain pauses part or all of its checks without deleting the line:
@@ -124,11 +130,37 @@ one of them — it's a routine anti-hijacking lock registrars bundle onto
 perfectly healthy domains, not a sign of trouble.
 
 A domain with no web server at all (parked, registrar-only, etc.) is
-silently skipped for the SSL check — that's not a failure, it's just not
-applicable. Only a *broken* HTTPS setup (bad/expired cert, verification
-failure, timeout) shows up under "Could not check."
+silently skipped for the SSL check, and so is *any* SSL check failure —
+a timeout, a verification failure, whatever. Only a certificate that was
+actually read and parsed gets evaluated for expiry; nothing about the SSL
+check ever shows up under "Could not check," by design.
 
-## 6. Updating
+## 6. See every domain's status, not just the problems
+
+The daily alert only shows domains inside the warning window. To see
+every watched domain's actual domain-expiry and SSL-cert dates right now
+— including the healthy ones — run:
+
+```bash
+sudo -u domainwatch /opt/domain-expiry-watch/.venv/bin/python3 -m domain_expiry_watch.cli --list
+```
+
+This prints a table to the terminal and exits — it never sends anything
+to Chat, and doesn't require `CHAT_WEBHOOK_URL` to be set at all:
+
+```
+Domain          | Domain Expires            | SSL Expires
+----------------+---------------------------+------------
+breeze-line.com | 2026-12-29 (client hold)  | no HTTPS
+ishiganto.com   | 2027-07-31                | 2027-02-18
+metrocast.com   | 2028-02-01                | ignored
+```
+
+A domain flagged `/ignore`, `/ignore-domain`, or `/ignore-ssl` (or
+covered by a global `IGNORE_DOMAIN_CHECKS`/`IGNORE_SSL_CHECKS` in `.env`)
+shows `ignored` in the corresponding column instead of a date.
+
+## 7. Updating
 
 ```bash
 cd /opt/domain-expiry-watch   # or wherever you cloned it
@@ -137,7 +169,7 @@ sudo ./install.sh             # idempotent — re-applies without touching .env/
 sudo systemctl daemon-reload  # only needed if systemd/*.service or *.timer changed
 ```
 
-## 7. Uninstall
+## 8. Uninstall
 
 ```bash
 sudo systemctl disable --now domain-expiry-watch.timer

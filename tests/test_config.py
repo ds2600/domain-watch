@@ -49,3 +49,39 @@ def test_unrecognized_trailing_token_is_parse_error(tmp_path):
 def test_missing_file_returns_empty_list(tmp_path):
     entries = config.load_domains(str(tmp_path / "nonexistent.txt"))
     assert entries == []
+
+
+def _write_minimal_project(tmp_path):
+    (tmp_path / "domains.txt").write_text("example.com\n")
+
+
+def test_global_ignore_flags_default_false(tmp_path):
+    _write_minimal_project(tmp_path)
+    (tmp_path / ".env").write_text("CHAT_WEBHOOK_URL=https://example.invalid\n")
+    cfg = config.load_config(str(tmp_path))
+    assert cfg.ignore_domain_checks is False
+    assert cfg.ignore_ssl_checks is False
+
+
+def test_global_ignore_flags_parsed_true(tmp_path):
+    _write_minimal_project(tmp_path)
+    (tmp_path / ".env").write_text(
+        "CHAT_WEBHOOK_URL=https://example.invalid\n"
+        "IGNORE_DOMAIN_CHECKS=true\n"
+        "IGNORE_SSL_CHECKS=YES\n"
+    )
+    cfg = config.load_config(str(tmp_path))
+    assert cfg.ignore_domain_checks is True
+    assert cfg.ignore_ssl_checks is True
+
+
+def test_global_ignore_flags_falsy_strings(tmp_path):
+    _write_minimal_project(tmp_path)
+    (tmp_path / ".env").write_text(
+        "CHAT_WEBHOOK_URL=https://example.invalid\n"
+        "IGNORE_DOMAIN_CHECKS=0\n"
+        "IGNORE_SSL_CHECKS=false\n"
+    )
+    cfg = config.load_config(str(tmp_path))
+    assert cfg.ignore_domain_checks is False
+    assert cfg.ignore_ssl_checks is False
