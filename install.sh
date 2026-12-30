@@ -38,6 +38,7 @@ mkdir -p "$PREFIX"
 if [[ "$SOURCE_DIR" != "$PREFIX" ]]; then
   echo "Syncing source to $PREFIX"
   rsync -a --exclude '.venv' --exclude '.git' --exclude 'logs' --exclude 'data' \
+    --exclude '.env' --exclude 'domains.txt' \
     "$SOURCE_DIR"/ "$PREFIX"/
 fi
 
@@ -53,7 +54,10 @@ else
 fi
 
 if [[ ! -f "$PREFIX/domains.txt" ]]; then
-  echo "domains.txt not found in $PREFIX, this shouldn't happen if syncing from source — check install."
+  cp "$SOURCE_DIR/domains.txt" "$PREFIX/domains.txt"
+  echo "Created $PREFIX/domains.txt from the repo's template."
+else
+  echo "$PREFIX/domains.txt already exists — leaving it untouched."
 fi
 
 chown -R "$SERVICE_USER:$SERVICE_USER" "$PREFIX/data" "$PREFIX/logs" "$PREFIX/.env"

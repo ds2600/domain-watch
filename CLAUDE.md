@@ -58,10 +58,12 @@ not check" result, never a crash.
 **The expiration date alone is not trustworthy.** Registries commonly
 auto-renew a `.com`/`.net` domain at expiration (pushing the listed date a
 full year out) while the registrar places it on `client hold` for
-non-payment — so `rdap.py` also captures the RDAP `status` array and flags
-any domain carrying an "at risk" status (`AT_RISK_STATUSES` in `rdap.py`)
-in its own Chat section, independent of what bucket its date falls into.
-See `docs/rdap-notes.md` for the real example that motivated this.
+non-payment — that domain is expired in every way that matters regardless
+of the date RDAP lists. `rdap.py` captures the RDAP `status` array and any
+domain carrying a status in `AT_RISK_STATUSES` is reported as `EXPIRED
+(<status>)` in the Chat message, full stop — not a softer "at risk" label,
+and never with commentary second-guessing the date. See
+`docs/rdap-notes.md` for the real example that motivated this.
 
 ## Config & secrets
 

@@ -9,39 +9,43 @@ import urllib.request
 logger = logging.getLogger("domain_expiry_watch")
 
 
+def _render_table(rows: list) -> str:
+    """rows: list of (domain, status, expiration). Fixed-width columns in a
+    code block so Chat renders it monospaced."""
+    headers = ("Domain", "Status", "Expiration")
+    widths = [max(len(headers[i]), *(len(r[i]) for r in rows)) for i in range(3)]
+
+    def fmt(row):
+        return "  ".join(str(row[i]).ljust(widths[i]) for i in range(3))
+
+    lines = [fmt(headers), fmt(tuple("-" * w for w in widths))]
+    lines.extend(fmt(r) for r in rows)
+    return "```\n" + "\n".join(lines) + "\n```"
+
+
 def build_message(expiring_soon: list, already_expired: list, on_hold: list, failed: list) -> str:
     """Each item in expiring_soon/already_expired is (domain, days_remaining, expires_at_str).
-    Each item in on_hold is (domain, status_description, listed_expires_at_str) -- flagged because
-    its RDAP status (e.g. client hold) means it may already be in trouble regardless of that date.
+    Each item in on_hold is (domain, status_description, listed_expires_at_str) -- a registry
+    status (e.g. client hold) means the domain is expired in every way that matters, regardless
+    of what date RDAP currently lists.
     Each item in failed is (domain, error_message).
     Returns "" if there's nothing to report (caller should skip sending).
     """
-    if not expiring_soon and not already_expired and not on_hold and not failed:
+    rows = []
+    rows.extend((d, "EXPIRED", exp) for d, _days, exp in already_expired)
+    rows.extend((d, f"EXPIRED ({status})", exp) for d, status, exp in on_hold)
+    rows.extend((d, f"EXPIRING ({days}d)", exp) for d, days, exp in expiring_soon)
+
+    if not rows and not failed:
         return ""
 
-    sections = []
-
-    if already_expired:
-        lines = [f"- *{d}* expired {abs(days)} day(s) ago (on {exp})" for d, days, exp in already_expired]
-        sections.append("*Already expired:*\n" + "\n".join(lines))
-
-    if on_hold:
-        lines = [
-            f"- *{d}*: status is {status} (listed expiration {exp} may not reflect reality)"
-            for d, status, exp in on_hold
-        ]
-        sections.append("*On hold / renewal at risk:*\n" + "\n".join(lines))
-
-    if expiring_soon:
-        lines = [f"- *{d}* expires in {days} day(s) (on {exp})" for d, days, exp in expiring_soon]
-        sections.append("*Expiring soon:*\n" + "\n".join(lines))
-
+    parts = []
+    if rows:
+        parts.append(_render_table(rows))
     if failed:
-        lines = [f"- *{d}*: {err}" for d, err in failed]
-        sections.append("*Could not check:*\n" + "\n".join(lines))
+        parts.append("Could not check: " + ", ".join(f"{d} ({err})" for d, err in failed))
 
-    header = "*Domain Expiry Watch*"
-    return header + "\n\n" + "\n\n".join(sections)
+    return "\n\n".join(parts)
 
 
 def send_webhook(webhook_url: str, text: str, timeout: float = 10.0) -> bool:

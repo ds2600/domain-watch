@@ -82,42 +82,28 @@ set it back to `14`.
 
 ## 5. What a Chat alert looks like
 
-A single daily message, with only the sections that currently apply:
+One daily message. A table of every domain that's expired, on hold, or
+expiring soon, plus a one-line list of anything that couldn't be checked.
+Nothing is sent if there's nothing to report.
 
 ```
-Domain Expiry Watch
+Domain           Status                 Expiration
+---------------  ---------------------  ----------
+gonedomain.com   EXPIRED                2026-12-27
+helddomain.com   EXPIRED (client hold)  2027-12-29
+mydomain.com     EXPIRING (5d)          2027-01-04
 
-Already expired:
-- gonedomain.com expired 3 day(s) ago (on 2026-12-27)
-
-On hold / renewal at risk:
-- helddomain.com: status is client hold (listed expiration 2027-12-29 may not reflect reality)
-
-Expiring soon:
-- mydomain.com expires in 5 day(s) (on 2027-01-04)
-
-Could not check:
-- typo-domain.zzz: unsupported TLD: .zzz
+Could not check: typo-domain.zzz (unsupported TLD: .zzz)
 ```
 
-Each section only appears if something belongs in it. "Already expired"
-and "Expiring soon" are always separated — an already-expired domain is a
-more urgent, qualitatively different problem than one that's merely
-approaching its renewal date.
-
-**"On hold / renewal at risk" is important and easy to miss**: some
-registries (notably Verisign for `.com`/`.net`) auto-renew a domain at
-expiration and push its listed expiration date a full year forward *even
-if nobody paid*, while the registrar separately puts it on `client hold`
-(stops it resolving) for non-payment. That means a domain can show "365
-days left" while it's already down today. This tool checks the domain's
-RDAP status flags independently of the date for exactly this reason — see
-`docs/rdap-notes.md` for the full list of status values treated as "at
-risk."
-
-"Could not check" covers lookup failures (bad TLD, network error,
-unexpected RDAP response) so a broken check doesn't just silently
-disappear.
+Rows are sorted most urgent first: expired, then on hold, then expiring
+soon. **`EXPIRED (client hold)` means exactly that — expired** — even
+though the `Expiration` column shows a future date. Verisign (and some
+other `.com`/`.net` registries) auto-renews an unpaid domain at expiration
+and pushes that date a year forward while the registrar holds it for
+non-payment; the domain still isn't resolving. The `Status` column is what
+to trust, not the date, for any row with a status in parentheses. See
+`docs/rdap-notes.md` for the exact status values this checks for.
 
 ## 6. Updating
 

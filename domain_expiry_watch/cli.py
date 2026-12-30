@@ -88,19 +88,19 @@ def main(argv=None) -> int:
         risk_statuses = result.at_risk_statuses
 
         if risk_statuses:
-            logger.warning(
-                "%s has at-risk status %s (listed expiration %s, %d day(s) out — may not reflect reality)",
-                domain, risk_statuses, exp_str, days,
-            )
+            # A registry can auto-renew a domain at expiration (pushing the
+            # listed date a year out) while the registrar holds it for
+            # non-payment. That's still expired in every way that matters,
+            # so it's reported as expired, not as a separate softer bucket.
+            logger.warning("%s is EXPIRED (status: %s)", domain, ", ".join(risk_statuses))
             on_hold.append((domain, ", ".join(risk_statuses), exp_str))
-
-        if bucket == ALREADY_EXPIRED:
+        elif bucket == ALREADY_EXPIRED:
             logger.info("%s already expired %d day(s) ago (%s)", domain, abs(days), exp_str)
             already_expired.append((domain, days, exp_str))
         elif bucket == EXPIRING_SOON:
             logger.info("%s expires in %d day(s) (%s)", domain, days, exp_str)
             expiring_soon.append((domain, days, exp_str))
-        elif not risk_statuses:
+        else:
             logger.info("%s OK, expires in %d day(s) (%s)", domain, days, exp_str)
 
     message = build_message(expiring_soon, already_expired, on_hold, failed)

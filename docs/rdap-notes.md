@@ -67,16 +67,17 @@ $ curl -s https://rdap.verisign.com/com/v1/domain/breeze-line.com | jq '.status,
 ```
 
 `AT_RISK_STATUSES` in `rdap.py` is the set of RDAP/EPP status values treated
-as "this domain is in real trouble right now, independent of the listed
-expiration date": `client hold`, `server hold`, `pending delete`,
-`redemption period`, `client renew prohibited`, `server renew prohibited`.
-Any domain carrying one of these is surfaced in its own "On hold / renewal
-at risk" Chat section every day regardless of what bucket its expiration
-date falls into — including "OK" / far-out dates, which is exactly the case
-this was built to catch. Deliberately *not* flagged: locks like `client
-transfer prohibited` / `client update prohibited` / `client delete
-prohibited` — those are normal anti-hijacking protections on a healthy
-domain, not a problem.
+as expired, full stop, regardless of the listed expiration date: `client
+hold`, `server hold`, `pending delete`, `redemption period`, `client renew
+prohibited`, `server renew prohibited`. Any domain carrying one of these
+shows up in the Chat table as `EXPIRED (<status>)` every day, regardless of
+what the date math says — including a far-out "OK" date, which is exactly
+the case this was built to catch. There's no separate "at risk" tier and no
+hedging about whether it's really expired: a `client hold` domain isn't
+resolving, so it's reported as expired. Deliberately *not* flagged: locks
+like `client transfer prohibited` / `client update prohibited` / `client
+delete prohibited` — those are normal anti-hijacking protections on a
+healthy domain, not a problem.
 
 ## Other known TLD quirks encountered
 
