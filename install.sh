@@ -80,6 +80,14 @@ python3 -m venv "$PREFIX/.venv"
 "$PREFIX/.venv/bin/pip" install --quiet --upgrade pip
 "$PREFIX/.venv/bin/pip" install --quiet -r "$PREFIX/requirements.txt"
 
+# root's own umask governs what venv/pip just created, and a restrictive
+# umask (common on hardened images) leaves it owner-only -- unusable by the
+# domainwatch service account. Grant read to everyone and execute to
+# everyone on anything that's a directory or already executable for owner
+# (a+X), without touching files that were never meant to be executable.
+# Purely additive and safe to re-run: never strips a permission bit.
+chmod -R a+rX "$PREFIX/.venv"
+
 echo "Checking zoneinfo/tzdata availability"
 if ! "$PREFIX/.venv/bin/python3" -c "from zoneinfo import ZoneInfo; ZoneInfo('America/New_York')" 2>/dev/null; then
   echo "WARNING: zoneinfo could not load America/New_York. Install the 'tzdata' system package:" >&2
