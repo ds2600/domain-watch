@@ -52,3 +52,17 @@ def test_dst_fall_back_boundary():
     expires = datetime(2026, 11, 8, 6, 0, tzinfo=timezone.utc)
     days = threshold.days_remaining(expires, today, NY)
     assert days == 14
+
+
+def test_minus_one_year_real_world_case():
+    # breeze-line.com: registry lists expiration 2027-12-29T20:41:11Z after
+    # an unpaid auto-renewal, but it actually lapsed on 2026-12-29.
+    listed = datetime(2027, 12, 29, 20, 41, 11, tzinfo=timezone.utc)
+    lapsed = threshold.minus_one_year(listed)
+    assert lapsed == datetime(2026, 12, 29, 20, 41, 11, tzinfo=timezone.utc)
+
+
+def test_minus_one_year_leap_day_lands_on_feb_28():
+    listed = datetime(2028, 2, 29, 12, 0, tzinfo=timezone.utc)  # 2028 is a leap year
+    lapsed = threshold.minus_one_year(listed)
+    assert lapsed == datetime(2027, 2, 28, 12, 0, tzinfo=timezone.utc)  # 2027 is not

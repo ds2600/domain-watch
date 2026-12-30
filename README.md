@@ -52,13 +52,15 @@ WARNING_THRESHOLD_DAYS=14          # optional, defaults to 14
 TIMEZONE=America/New_York          # optional, defaults to America/New_York
 ```
 
-**`domains.txt`** — your watch list, one domain per line:
+**`domains.txt`** — your watch list, one domain per line. A flag after the
+domain pauses part or all of its checks without deleting the line:
 ```
 mydomain.com
 myotherdomain.org
 
-# add /ignore to pause a domain without deleting it:
-# some-domain-im-letting-lapse.net /ignore
+some-domain-im-letting-lapse.net /ignore           # skip both checks entirely
+registrar-only-no-website.com /ignore-ssl          # skip only the SSL check
+third-party-managed-renewal.com /ignore-domain     # skip only the domain-expiry check
 ```
 
 ## 4. Verify it works
@@ -109,12 +111,15 @@ cert expired, then domain expiring soon, then SSL cert expiring soon.
 registration — both are checked for every watched domain, every day.
 
 **`HOLD` means expired, full stop** — even though the `Date` column shows
-when that status last changed, not a future date. Verisign (and some
-other `.com`/`.net` registries) auto-renews an unpaid domain at expiration
-and pushes its listed expiration a year forward while the registrar holds
-it for non-payment, so the real expiration date would just be a confusing
-number to show here. See `docs/rdap-notes.md` for the exact status values
-this checks for, and why `client/serverRenewProhibited` deliberately isn't
+an *earlier* date than the registry's own listed expiration. Verisign
+(and some other `.com`/`.net` registries) auto-renews an unpaid domain at
+expiration and pushes its listed expiration a year forward while the
+registrar holds it for non-payment, so the date shown for a `HOLD` row is
+the registry's listed expiration minus exactly one year — registries
+renew in whole-year increments, so that's a reliable estimate of when it
+actually lapsed, unlike the real listed expiration which would just be a
+confusing future-looking number next to "EXPIRED." See `docs/rdap-notes.md`
+for the exact status values this checks for, and why `client/serverRenewProhibited` deliberately isn't
 one of them — it's a routine anti-hijacking lock registrars bundle onto
 perfectly healthy domains, not a sign of trouble.
 

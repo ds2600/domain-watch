@@ -67,8 +67,15 @@ hold`, `pending delete`, `redemption period` — deliberately *not*
 `client/serverRenewProhibited`, which is a routine anti-hijacking lock on
 healthy domains, confirmed against real false positives) is reported as
 `EXPIRED (<status>)` in the Chat message, full stop. The date shown next
-to it is RDAP's `last changed` event, not the misleading listed expiration.
-See `docs/rdap-notes.md` for the real examples that motivated this.
+to it is the registry's listed expiration minus exactly one year
+(`threshold.minus_one_year`) — registries renew in whole-year increments,
+so that's a reliable estimate of the real lapse date. RDAP's `last
+changed` event is deliberately *not* used for this (still logged for
+diagnostics): it's just whenever the registry's database was last
+touched, and can lag the real expiration by a day or more — confirmed
+against breeze-line.com, which actually lapsed a day before its own "last
+changed" timestamp. See `docs/rdap-notes.md` for the real examples that
+motivated this.
 
 ## SSL certificate check
 
@@ -76,12 +83,13 @@ See `docs/rdap-notes.md` for the real examples that motivated this.
 443 (stdlib `ssl`/`socket`, zero deps) and reads the peer certificate's
 `notAfter`. Reuses `RDAP_TIMEOUT_SECONDS` and the same
 `WARNING_THRESHOLD_DAYS`/urgency-bucketing logic (`threshold.py`) as the
-domain check — same watch list, same daily run, same message. A domain
-with nothing listening on 443 at all (`ConnectionRefusedError` or DNS
-resolution failure) is `no_https` and silently skipped, not reported —
-most watched domains don't necessarily run a web server. A connection
-*timeout*, or a server that responds but fails TLS/cert verification, is
-still a real failure and is reported under "Could not check."
+domain check — same watch list, same daily run, same message. **Any** SSL
+check failure — nothing on port 443, DNS didn't resolve, a timeout, TLS/
+cert verification failure, anything — is logged at DEBUG and never
+surfaces to Chat or affects the exit code. Not every watched domain has a
+meaningfully checkable HTTPS setup, and a flaky timeout or a mismatched
+cert isn't actionable for the person getting paged; only a certificate
+that was actually read and parsed gets evaluated for expiry.
 
 ## Message format
 
@@ -97,8 +105,11 @@ about a domain or a certificate, it just renders what it's given.
 
 `domains.txt` (not secret — just a list of domains you own, committed to
 the repo) holds the watch list, one domain per line. A line can end with
-`/ignore` to pause checks on that domain without deleting it from the
-file. `.env` (gitignored, never committed) holds the one real secret —
+`/ignore` (both checks), `/ignore-domain` (RDAP only), or `/ignore-ssl`
+(SSL only) to pause part or all of that domain's checks without deleting
+it from the file — `config.DomainEntry.ignore_domain`/`ignore_ssl` drive
+which checks `cli.py` actually runs per entry. `.env` (gitignored, never
+committed) holds the one real secret —
 `CHAT_WEBHOOK_URL` — plus non-secret tunables (`WARNING_THRESHOLD_DAYS`,
 `TIMEZONE`, cache/timeout overrides). `.env.example` is the committed
 template; `.gitignore` covers `.env*` broadly and un-ignores just the

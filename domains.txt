@@ -3,9 +3,11 @@
 # One domain per line. Blank lines and lines starting with # are ignored.
 # Use the bare registrable domain (no scheme, no www, no path).
 #
-# Add "/ignore" after a domain to pause checks on it without deleting the
-# line (useful for a domain you're letting lapse on purpose, or testing):
-#   example-paused.net /ignore
+# Add a flag after a domain to pause part or all of its checks without
+# deleting the line:
+#   example-paused.net /ignore          skip both the domain and SSL checks
+#   example-no-renew.net /ignore-domain skip only the domain-expiry check
+#   example-no-cert.net /ignore-ssl     skip only the SSL certificate check
 
 example.com
 example.org

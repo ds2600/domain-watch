@@ -74,6 +74,43 @@ def test_mixed_run_produces_all_sections_and_skips_ignored(tmp_path, caplog):
     assert "paused.com" not in message
 
 
+def test_ignore_domain_and_ignore_ssl_flags_are_independent(tmp_path):
+    _write_project(
+        tmp_path,
+        "domain-only.com /ignore-domain\n"
+        "ssl-only.com /ignore-ssl\n",
+    )
+
+    lookup_calls = []
+    ssl_calls = []
+
+    def fake_lookup(domain, bootstrap, timeout=10.0):
+        lookup_calls.append(domain)
+        # Expiring soon, well within WARNING_THRESHOLD_DAYS=14.
+        return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=5))
+
+    def fake_ssl(domain, timeout=10.0):
+        ssl_calls.append(domain)
+        return SSLResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=5))
+
+    with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
+        with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=fake_lookup):
+            with mock.patch("domain_expiry_watch.cli.check_ssl", side_effect=fake_ssl):
+                with mock.patch("domain_expiry_watch.cli.send_webhook", return_value=True) as sent:
+                    cli.main([])
+
+    # /ignore-domain: no RDAP lookup, but SSL still checked.
+    assert "domain-only.com" not in lookup_calls
+    assert "domain-only.com" in ssl_calls
+    # /ignore-ssl: RDAP still checked, but no SSL check.
+    assert "ssl-only.com" in lookup_calls
+    assert "ssl-only.com" not in ssl_calls
+
+    message = sent.call_args[0][1]
+    assert "domain-only.com" in message and "SSL SOON (5d)" in message
+    assert "ssl-only.com" in message and "SOON (5d)" in message
+
+
 def test_clean_run_exit_code_zero(tmp_path):
     _write_project(tmp_path, "ok.com\n")
 

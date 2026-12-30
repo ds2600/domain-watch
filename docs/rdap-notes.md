@@ -73,8 +73,19 @@ carrying one of these shows up in the Chat message as `EXPIRED (<status>)`
 every day, regardless of what the date math says — including a far-out
 "OK" date, which is exactly the case this was built to catch. Since the
 listed expiration date is the misleading part for these, the date shown
-next to an `EXPIRED (<status>)` line is RDAP's `last changed` event instead
-(when that status was last touched), not the expiration date.
+next to an `EXPIRED (<status>)` line is the listed expiration minus
+exactly one calendar year (`threshold.minus_one_year`), not the
+expiration date itself.
+
+RDAP's `last changed` event was tried first and dropped: it's just
+whenever the registry's database was last touched, not necessarily when
+the domain actually lapsed. Confirmed wrong in practice:
+`breeze-line.com` registered `2020-12-29T20:41:11Z`, so it actually
+lapsed on its anniversary, `2026-12-29`; RDAP's `last changed` event for
+it was `2026-12-30T08:38:30Z` — a full day later, presumably whenever the
+registrar's hold-processing batch job ran. `minus_one_year` on the listed
+expiration (`2027-12-29T20:41:11Z`) gives the correct `2026-12-29`
+instead.
 
 Deliberately *not* flagged, all verified against real domains to avoid
 false positives: `client transfer prohibited` / `client update prohibited`

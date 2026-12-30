@@ -8,9 +8,14 @@ from dataclasses import dataclass, field
 @dataclass
 class DomainEntry:
     domain: str
-    ignored: bool
     line_no: int
+    ignore_domain: bool = False
+    ignore_ssl: bool = False
     parse_error: str = None
+
+    @property
+    def fully_ignored(self) -> bool:
+        return self.ignore_domain and self.ignore_ssl
 
 
 @dataclass
@@ -67,13 +72,25 @@ def load_config(project_root: str) -> Config:
     return cfg
 
 
+# Each maps to (ignore_domain, ignore_ssl) on the parsed entry.
+IGNORE_FLAGS = {
+    "/ignore": (True, True),
+    "/ignore-domain": (True, False),
+    "/ignore-ssl": (False, True),
+}
+
+
 def load_domains(path: str) -> list:
     """Parse domains.txt. Returns a list of DomainEntry (ignored entries included).
 
     Format: one entry per line. Blank lines and lines starting with '#' are
-    skipped. Each remaining line is either "domain" or "domain /ignore"
-    (case-insensitive flag). Any other second token is a parse error for
-    that line, logged by the caller, and the line is skipped.
+    skipped. Each remaining line is "domain" or "domain <flag>" where <flag>
+    (case-insensitive) is one of:
+      /ignore          skip both the domain-expiry and SSL checks
+      /ignore-domain   skip only the domain-expiry (RDAP) check
+      /ignore-ssl      skip only the SSL certificate check
+    Any other second token is a parse error for that line, logged by the
+    caller, and the line is skipped entirely (both checks disabled).
     """
     entries = []
     if not os.path.isfile(path):
@@ -87,15 +104,24 @@ def load_domains(path: str) -> list:
             domain = parts[0].lower()
 
             if len(parts) == 1:
-                entries.append(DomainEntry(domain=domain, ignored=False, line_no=line_no))
-            elif len(parts) == 2 and parts[1].lower() == "/ignore":
-                entries.append(DomainEntry(domain=domain, ignored=True, line_no=line_no))
+                entries.append(DomainEntry(domain=domain, line_no=line_no))
+                continue
+
+            flag = parts[1].lower() if len(parts) == 2 else None
+            if flag in IGNORE_FLAGS:
+                ignore_domain, ignore_ssl = IGNORE_FLAGS[flag]
+                entries.append(
+                    DomainEntry(
+                        domain=domain, line_no=line_no, ignore_domain=ignore_domain, ignore_ssl=ignore_ssl
+                    )
+                )
             else:
                 entries.append(
                     DomainEntry(
                         domain=domain,
-                        ignored=True,
                         line_no=line_no,
+                        ignore_domain=True,
+                        ignore_ssl=True,
                         parse_error=f"unrecognized trailing token(s): {' '.join(parts[1:])!r}",
                     )
                 )
