@@ -116,11 +116,13 @@ def main(argv=None) -> int:
                 logger.info("%s OK, expires in %d day(s) (%s)", domain, days, exp_str)
 
         ssl_result = check_ssl(domain, timeout=config.rdap_timeout_seconds)
-        if ssl_result.no_https:
-            logger.debug("%s has no HTTPS service on port 443, skipping SSL check", domain)
-        elif ssl_result.error:
-            logger.warning("SSL check failed for %s: %s", domain, ssl_result.error)
-            failed.append((f"{domain} (SSL)", ssl_result.error))
+        if ssl_result.error or ssl_result.no_https:
+            # Any SSL check failure -- no server there, DNS didn't resolve,
+            # a timeout, a verification failure, anything -- is logged for
+            # troubleshooting but never surfaced to Chat. Not every watched
+            # domain runs a verifiable HTTPS site, and that's not a failure
+            # worth an alert; only a cert we *could* read gets evaluated.
+            logger.debug("SSL check skipped for %s: %s", domain, ssl_result.error or "no HTTPS service")
         else:
             ssl_days = compute_days_remaining(ssl_result.expires_at, today, tz)
             ssl_exp_str = ssl_result.expires_at.astimezone(tz).date().isoformat()

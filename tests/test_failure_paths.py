@@ -90,8 +90,11 @@ def test_clean_run_exit_code_zero(tmp_path):
     sent.assert_not_called()  # nothing to report
 
 
-def test_ssl_expiring_soon_and_failure_surfaced(tmp_path):
-    _write_project(tmp_path, "cert-soon.com\nnocert.com\n")
+def test_ssl_expiring_soon_surfaced_but_ssl_failures_stay_silent(tmp_path):
+    # Any SSL check failure -- timeout, verification failure, whatever --
+    # must never appear in the Chat message or affect the exit code. Only
+    # a cert that was actually readable gets evaluated/reported.
+    _write_project(tmp_path, "cert-soon.com\ntimeout.com\nmismatch.com\n")
 
     def fake_lookup(domain, bootstrap, timeout=10.0):
         return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=400))
@@ -99,7 +102,9 @@ def test_ssl_expiring_soon_and_failure_surfaced(tmp_path):
     def fake_ssl(domain, timeout=10.0):
         if domain == "cert-soon.com":
             return SSLResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=5))
-        return SSLResult(domain, error="connection timed out")
+        if domain == "timeout.com":
+            return SSLResult(domain, error="connection timed out")
+        return SSLResult(domain, error="certificate verification failed: Hostname mismatch")
 
     with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
         with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=fake_lookup):
@@ -107,10 +112,13 @@ def test_ssl_expiring_soon_and_failure_surfaced(tmp_path):
                 with mock.patch("domain_expiry_watch.cli.send_webhook", return_value=True) as sent:
                     exit_code = cli.main([])
 
-    assert exit_code == 1  # nonzero because the SSL check failed for nocert.com
+    assert exit_code == 0  # SSL failures never make the run "fail"
     message = sent.call_args[0][1]
     assert "cert-soon.com" in message and "SSL SOON (5d)" in message
-    assert "nocert.com (SSL)" in message and "connection timed out" in message
+    assert "Could not check" not in message
+    assert "timeout.com" not in message
+    assert "mismatch.com" not in message
+    assert "Hostname mismatch" not in message
 
 
 def test_bootstrap_unavailable_no_cache_sends_best_effort_notice(tmp_path, caplog):
