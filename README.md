@@ -1,13 +1,15 @@
 # domain-expiry-watch
 
-Watches a list of domains and sends a daily Google Chat alert if any are
-expiring within 14 days — or have already expired.
+Watches a list of domains and sends a daily Google Chat alert if any
+domain registration or SSL certificate is expiring within 14 days — or
+has already expired.
 
 - Runs once a day at **8:00am America/New_York** (DST-aware), via a
   systemd timer. No long-running process.
-- Looks up expiration dates via **RDAP** (the modern replacement for
-  WHOIS) using only Python's standard library — **zero pip dependencies**
-  at runtime.
+- Checks domain registration expiry via **RDAP** (the modern replacement
+  for WHOIS) and SSL certificate expiry via a direct TLS handshake on port
+  443 — both using only Python's standard library, **zero pip
+  dependencies** at runtime.
 - No secrets in the code or in git — the Google Chat webhook URL lives in
   a local `.env` file that's never committed.
 
@@ -85,31 +87,41 @@ set it back to `14`.
 
 ## 5. What a Chat alert looks like
 
-One daily message, one line per domain that's expired, on hold, or
-expiring soon, plus a one-line list of anything that couldn't be checked.
-Nothing is sent if there's nothing to report. No fixed-width table — it
-looks fine on desktop but wraps and breaks alignment on mobile Chat.
+One daily message: a compact table of every domain or SSL certificate
+that's expired, on hold, or expiring soon, plus a one-line list of
+anything that couldn't be checked. Nothing is sent if there's nothing to
+report.
 
 ```
-*gonedomain.com*: EXPIRED — 2026-12-27
-*helddomain.com*: EXPIRED (client hold) — 2026-12-30
-*mydomain.com*: EXPIRING (5d) — 2027-01-04
+Domain          | Status         | Date
+----------------+----------------+-----------
+breeze-line.com | HOLD           | 2026-12-30
+gonedomain.com  | EXPIRED        | 2026-12-27
+ishiganto.com   | SSL SOON (50d) | 2027-02-18
+mydomain.com    | SOON (5d)      | 2027-01-04
 
 Could not check: typo-domain.zzz (unsupported TLD: .zzz)
 ```
 
-Lines are sorted most urgent first: expired, then on hold, then expiring
-soon. **`EXPIRED (client hold)` means exactly that — expired.** For a row
-with a status in parentheses, the date shown is when that status last
-changed — *not* the registry's listed expiration date, which is exactly
-the misleading number that motivated this: Verisign (and some other
-`.com`/`.net` registries) auto-renews an unpaid domain at expiration and
-pushes its listed expiration a year forward while the registrar holds it
-for non-payment, so the real expiration date would just be a confusing
-number to show next to "EXPIRED." See `docs/rdap-notes.md` for the exact
-status values this checks for, and why `client/serverRenewProhibited`
-deliberately isn't one of them — it's a routine anti-hijacking lock
-registrars bundle onto perfectly healthy domains, not a sign of trouble.
+Rows are sorted most urgent first: domain expired, then on hold, then SSL
+cert expired, then domain expiring soon, then SSL cert expiring soon.
+`SSL` prefixes a status when it's about the certificate, not the domain
+registration — both are checked for every watched domain, every day.
+
+**`HOLD` means expired, full stop** — even though the `Date` column shows
+when that status last changed, not a future date. Verisign (and some
+other `.com`/`.net` registries) auto-renews an unpaid domain at expiration
+and pushes its listed expiration a year forward while the registrar holds
+it for non-payment, so the real expiration date would just be a confusing
+number to show here. See `docs/rdap-notes.md` for the exact status values
+this checks for, and why `client/serverRenewProhibited` deliberately isn't
+one of them — it's a routine anti-hijacking lock registrars bundle onto
+perfectly healthy domains, not a sign of trouble.
+
+A domain with no web server at all (parked, registrar-only, etc.) is
+silently skipped for the SSL check — that's not a failure, it's just not
+applicable. Only a *broken* HTTPS setup (bad/expired cert, verification
+failure, timeout) shows up under "Could not check."
 
 ## 6. Updating
 
@@ -137,6 +149,8 @@ sudo rm -rf /opt/domain-expiry-watch
 | `unsupported TLD` for a domain you know exists | That TLD's registry doesn't support RDAP yet — not fixable without a WHOIS fallback (not implemented; see `docs/rdap-notes.md`) |
 | `domain not found in RDAP` | Check for typos in `domains.txt` |
 | `RDAP server rate-limited the request` | Rare for a short personal domain list; will just retry next day |
+| `SSL ... connection timed out` for a domain that's clearly up | Check a firewall isn't blocking outbound connections from this box on port 443 |
+| `SSL ... certificate verification failed` | A real problem with that site's HTTPS setup (expired chain, wrong hostname, self-signed) — not a bug here |
 | Timer never fires | `systemctl status domain-expiry-watch.timer` should say `active (waiting)`; `systemd-analyze calendar` to double check the schedule |
 
 Full architecture notes live in [`CLAUDE.md`](CLAUDE.md) and

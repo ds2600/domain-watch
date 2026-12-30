@@ -5,33 +5,47 @@ import json
 import logging
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 
 logger = logging.getLogger("domain_expiry_watch")
 
 
-def build_message(expiring_soon: list, already_expired: list, on_hold: list, failed: list) -> str:
-    """Each item in expiring_soon/already_expired is (domain, days_remaining, expires_at_str).
-    Each item in on_hold is (domain, status_description, last_changed_str) -- a registry status
-    (e.g. client hold) means the domain is expired in every way that matters, regardless of what
-    date RDAP lists as its expiration, so the date shown is when that status last changed instead.
-    Each item in failed is (domain, error_message).
-    Returns "" if there's nothing to report (caller should skip sending).
-    No fixed-width/code-block formatting -- it reads fine on desktop Chat but wraps and breaks
-    alignment on mobile. Plain lines instead.
-    """
-    rows = []
-    rows.extend((d, "EXPIRED", exp) for d, _days, exp in already_expired)
-    rows.extend((d, f"EXPIRED ({status})", exp) for d, status, exp in on_hold)
-    rows.extend((d, f"EXPIRING ({days}d)", exp) for d, days, exp in expiring_soon)
+@dataclass
+class Row:
+    label: str
+    status: str
+    date: str
 
+
+def _render_table(rows: list) -> str:
+    headers = ("Domain", "Status", "Date")
+    data = [(r.label, r.status, r.date) for r in rows]
+    widths = [max(len(headers[i]), *(len(row[i]) for row in data)) for i in range(3)]
+
+    def fmt(row):
+        return " | ".join(str(row[i]).ljust(widths[i]) for i in range(3))
+
+    sep = "-+-".join("-" * w for w in widths)
+    lines = [fmt(headers), sep]
+    lines.extend(fmt(row) for row in data)
+    return "```\n" + "\n".join(lines) + "\n```"
+
+
+def build_message(rows: list, failed: list) -> str:
+    """rows: list of Row(label, status, date), already in the order they should display.
+    failed: list of (label, error_message) for anything that couldn't be checked at all.
+    Returns "" if there's nothing to report (caller should skip sending).
+    """
     if not rows and not failed:
         return ""
 
-    parts = [f"*{d}*: {status} — {exp}" for d, status, exp in rows]
+    parts = []
+    if rows:
+        parts.append(_render_table(rows))
     if failed:
-        parts.append("Could not check: " + ", ".join(f"{d} ({err})" for d, err in failed))
+        parts.append("Could not check: " + ", ".join(f"{label} ({err})" for label, err in failed))
 
-    return "\n".join(parts)
+    return "\n\n".join(parts)
 
 
 def send_webhook(webhook_url: str, text: str, timeout: float = 10.0) -> bool:

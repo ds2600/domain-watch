@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo
 from . import __version__
 from .config import load_config
 from .logging_conf import setup_logging
-from .notify import build_message, send_webhook
+from .notify import Row, build_message, send_webhook
 from .rdap import BootstrapUnavailableError, load_bootstrap, lookup_domain
+from .ssl_check import check_ssl
 from .threshold import ALREADY_EXPIRED, EXPIRING_SOON, classify, days_remaining as compute_days_remaining
 
 INTER_DOMAIN_DELAY_SECONDS = 1.0
@@ -24,7 +25,9 @@ def _project_root() -> str:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Check watched domains' RDAP expiration and notify Google Chat.")
+    parser = argparse.ArgumentParser(
+        description="Check watched domains' RDAP expiration and SSL certificate expiry, and notify Google Chat."
+    )
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress console output (file log still written)")
     parser.add_argument("-v", "--verbose", action="count", default=0, help="increase verbosity (-v file debug, -vv console debug)")
     args = parser.parse_args(argv)
@@ -67,9 +70,11 @@ def main(argv=None) -> int:
     tz = ZoneInfo(config.timezone)
     today = datetime.now(tz).date()
 
-    expiring_soon = []
     already_expired = []
     on_hold = []
+    expiring_soon = []
+    ssl_already_expired = []
+    ssl_expiring_soon = []
     failed = []
 
     for i, domain in enumerate(active_domains):
@@ -80,38 +85,58 @@ def main(argv=None) -> int:
         if result.error:
             logger.warning("Lookup failed for %s: %s", domain, result.error)
             failed.append((domain, result.error))
-            continue
-
-        days = compute_days_remaining(result.expires_at, today, tz)
-        exp_str = result.expires_at.astimezone(tz).date().isoformat()
-        bucket = classify(days, config.warning_threshold_days)
-        risk_statuses = result.at_risk_statuses
-
-        if risk_statuses:
-            # A registry can auto-renew a domain at expiration (pushing the
-            # listed date a year out) while the registrar holds it for
-            # non-payment. That's still expired in every way that matters,
-            # so it's reported as expired, not as a separate softer bucket.
-            # The listed expiration date is the misleading part here, so
-            # show when the status actually last changed instead, if known.
-            if result.last_changed:
-                status_date = result.last_changed.astimezone(tz).date().isoformat()
-            else:
-                status_date = exp_str
-            logger.warning(
-                "%s is EXPIRED (status: %s, last changed %s)", domain, ", ".join(risk_statuses), status_date
-            )
-            on_hold.append((domain, ", ".join(risk_statuses), status_date))
-        elif bucket == ALREADY_EXPIRED:
-            logger.info("%s already expired %d day(s) ago (%s)", domain, abs(days), exp_str)
-            already_expired.append((domain, days, exp_str))
-        elif bucket == EXPIRING_SOON:
-            logger.info("%s expires in %d day(s) (%s)", domain, days, exp_str)
-            expiring_soon.append((domain, days, exp_str))
         else:
-            logger.info("%s OK, expires in %d day(s) (%s)", domain, days, exp_str)
+            days = compute_days_remaining(result.expires_at, today, tz)
+            exp_str = result.expires_at.astimezone(tz).date().isoformat()
+            bucket = classify(days, config.warning_threshold_days)
+            risk_statuses = result.at_risk_statuses
 
-    message = build_message(expiring_soon, already_expired, on_hold, failed)
+            if risk_statuses:
+                # A registry can auto-renew a domain at expiration (pushing
+                # the listed date a year out) while the registrar holds it
+                # for non-payment. That's still expired in every way that
+                # matters, so it's reported as expired, not a softer bucket.
+                # The listed expiration date is the misleading part here, so
+                # show when the status actually last changed, if known.
+                if result.last_changed:
+                    status_date = result.last_changed.astimezone(tz).date().isoformat()
+                else:
+                    status_date = exp_str
+                logger.warning(
+                    "%s is EXPIRED (status: %s, last changed %s)", domain, ", ".join(risk_statuses), status_date
+                )
+                on_hold.append(Row(domain, "HOLD", status_date))
+            elif bucket == ALREADY_EXPIRED:
+                logger.info("%s already expired %d day(s) ago (%s)", domain, abs(days), exp_str)
+                already_expired.append(Row(domain, "EXPIRED", exp_str))
+            elif bucket == EXPIRING_SOON:
+                logger.info("%s expires in %d day(s) (%s)", domain, days, exp_str)
+                expiring_soon.append(Row(domain, f"SOON ({days}d)", exp_str))
+            else:
+                logger.info("%s OK, expires in %d day(s) (%s)", domain, days, exp_str)
+
+        ssl_result = check_ssl(domain, timeout=config.rdap_timeout_seconds)
+        if ssl_result.no_https:
+            logger.debug("%s has no HTTPS service on port 443, skipping SSL check", domain)
+        elif ssl_result.error:
+            logger.warning("SSL check failed for %s: %s", domain, ssl_result.error)
+            failed.append((f"{domain} (SSL)", ssl_result.error))
+        else:
+            ssl_days = compute_days_remaining(ssl_result.expires_at, today, tz)
+            ssl_exp_str = ssl_result.expires_at.astimezone(tz).date().isoformat()
+            ssl_bucket = classify(ssl_days, config.warning_threshold_days)
+
+            if ssl_bucket == ALREADY_EXPIRED:
+                logger.info("%s SSL cert already expired %d day(s) ago (%s)", domain, abs(ssl_days), ssl_exp_str)
+                ssl_already_expired.append(Row(domain, "SSL EXPIRED", ssl_exp_str))
+            elif ssl_bucket == EXPIRING_SOON:
+                logger.info("%s SSL cert expires in %d day(s) (%s)", domain, ssl_days, ssl_exp_str)
+                ssl_expiring_soon.append(Row(domain, f"SSL SOON ({ssl_days}d)", ssl_exp_str))
+            else:
+                logger.info("%s SSL cert OK, expires in %d day(s) (%s)", domain, ssl_days, ssl_exp_str)
+
+    rows = already_expired + on_hold + ssl_already_expired + expiring_soon + ssl_expiring_soon
+    message = build_message(rows, failed)
     if message:
         sent = send_webhook(config.chat_webhook_url, message)
         if sent:

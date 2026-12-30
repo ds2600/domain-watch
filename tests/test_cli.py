@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from domain_expiry_watch import __version__, cli, rdap
+from domain_expiry_watch.ssl_check import SSLResult
 from conftest import SAMPLE_BOOTSTRAP
 
 
@@ -21,12 +22,17 @@ def _fake_lookup(domain, bootstrap, timeout=10.0):
     return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=400))
 
 
+def _no_https(domain, timeout=10.0):
+    return SSLResult(domain, no_https=True)
+
+
 def test_version_line_logged_first(tmp_path):
     _write_project(tmp_path)
     with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
         with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=_fake_lookup):
-            with mock.patch("domain_expiry_watch.cli.send_webhook"):
-                cli.main(["--quiet"])
+            with mock.patch("domain_expiry_watch.cli.check_ssl", side_effect=_no_https):
+                with mock.patch("domain_expiry_watch.cli.send_webhook"):
+                    cli.main(["--quiet"])
 
     log_path = tmp_path / "logs" / "domain_expiry_watch.log"
     first_line = log_path.read_text().splitlines()[0]
@@ -37,8 +43,9 @@ def test_quiet_flag_suppresses_console_handler(tmp_path):
     _write_project(tmp_path)
     with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
         with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=_fake_lookup):
-            with mock.patch("domain_expiry_watch.cli.send_webhook"):
-                cli.main(["--quiet"])
+            with mock.patch("domain_expiry_watch.cli.check_ssl", side_effect=_no_https):
+                with mock.patch("domain_expiry_watch.cli.send_webhook"):
+                    cli.main(["--quiet"])
 
     logger = logging.getLogger("domain_expiry_watch")
     assert len(logger.handlers) == 1  # file handler only, no console handler
@@ -48,8 +55,9 @@ def test_verbose_flags_raise_handler_levels(tmp_path):
     _write_project(tmp_path)
     with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
         with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=_fake_lookup):
-            with mock.patch("domain_expiry_watch.cli.send_webhook"):
-                cli.main(["-vv"])
+            with mock.patch("domain_expiry_watch.cli.check_ssl", side_effect=_no_https):
+                with mock.patch("domain_expiry_watch.cli.send_webhook"):
+                    cli.main(["-vv"])
 
     logger = logging.getLogger("domain_expiry_watch")
     levels = sorted(h.level for h in logger.handlers)

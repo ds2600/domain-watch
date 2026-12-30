@@ -4,7 +4,12 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from domain_expiry_watch import cli, rdap
+from domain_expiry_watch.ssl_check import SSLResult
 from conftest import SAMPLE_BOOTSTRAP
+
+
+def _no_https(domain, timeout=10.0):
+    return SSLResult(domain, no_https=True)
 
 
 def _write_project(tmp_path, domains_text, webhook_url="https://chat.googleapis.com/fake"):
@@ -54,16 +59,17 @@ def test_mixed_run_produces_all_sections_and_skips_ignored(tmp_path, caplog):
 
     with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
         with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=fake_lookup):
-            with mock.patch("domain_expiry_watch.cli.send_webhook", return_value=True) as sent:
-                with mock.patch("time.sleep"):
-                    exit_code = cli.main([])
+            with mock.patch("domain_expiry_watch.cli.check_ssl", side_effect=_no_https):
+                with mock.patch("domain_expiry_watch.cli.send_webhook", return_value=True) as sent:
+                    with mock.patch("time.sleep"):
+                        exit_code = cli.main([])
 
     assert exit_code == 1  # nonzero because broken.zzz failed
     message = sent.call_args[0][1]
     assert "soon.com" in message
     assert "gone.com" in message
     assert "held.com" in message
-    assert "client hold" in message
+    assert "HOLD" in message
     assert "broken.zzz" in message
     assert "paused.com" not in message
 
@@ -76,11 +82,35 @@ def test_clean_run_exit_code_zero(tmp_path):
 
     with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
         with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=fake_lookup):
-            with mock.patch("domain_expiry_watch.cli.send_webhook") as sent:
-                exit_code = cli.main([])
+            with mock.patch("domain_expiry_watch.cli.check_ssl", side_effect=_no_https):
+                with mock.patch("domain_expiry_watch.cli.send_webhook") as sent:
+                    exit_code = cli.main([])
 
     assert exit_code == 0
     sent.assert_not_called()  # nothing to report
+
+
+def test_ssl_expiring_soon_and_failure_surfaced(tmp_path):
+    _write_project(tmp_path, "cert-soon.com\nnocert.com\n")
+
+    def fake_lookup(domain, bootstrap, timeout=10.0):
+        return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=400))
+
+    def fake_ssl(domain, timeout=10.0):
+        if domain == "cert-soon.com":
+            return SSLResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=5))
+        return SSLResult(domain, error="connection timed out")
+
+    with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
+        with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=fake_lookup):
+            with mock.patch("domain_expiry_watch.cli.check_ssl", side_effect=fake_ssl):
+                with mock.patch("domain_expiry_watch.cli.send_webhook", return_value=True) as sent:
+                    exit_code = cli.main([])
+
+    assert exit_code == 1  # nonzero because the SSL check failed for nocert.com
+    message = sent.call_args[0][1]
+    assert "cert-soon.com" in message and "SSL SOON (5d)" in message
+    assert "nocert.com (SSL)" in message and "connection timed out" in message
 
 
 def test_bootstrap_unavailable_no_cache_sends_best_effort_notice(tmp_path, caplog):

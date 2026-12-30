@@ -3,8 +3,9 @@
 ## What this is
 
 A single-purpose scheduled check: look up each watched domain's RDAP
-expiration date, and once a day send a Google Chat webhook notification
-listing anything expiring soon or already expired. There is no API, no
+expiration date and SSL certificate expiry, and once a day send a Google
+Chat webhook notification listing anything expiring soon or already
+expired. There is no API, no
 server, no web UI, and no database — this project explicitly opts out of
 the global CLAUDE.md's API response envelope (§4) and MCP-endpoint (§1)
 rules, since those target request/response backends and don't apply to a
@@ -24,7 +25,8 @@ dependencies ship to production. `pytest` is a dev/test-only dependency
 
 ```
 domain_expiry_watch/   the package: cli.py (entry point), config.py,
-                        rdap.py, notify.py, logging_conf.py, threshold.py
+                        rdap.py, ssl_check.py, notify.py, logging_conf.py,
+                        threshold.py
 systemd/                .service (oneshot) + .timer unit files
 install.sh              idempotent installer, see README
 domains.txt             the watch list (not secret, lives in the repo)
@@ -67,6 +69,29 @@ healthy domains, confirmed against real false positives) is reported as
 `EXPIRED (<status>)` in the Chat message, full stop. The date shown next
 to it is RDAP's `last changed` event, not the misleading listed expiration.
 See `docs/rdap-notes.md` for the real examples that motivated this.
+
+## SSL certificate check
+
+`ssl_check.py` does a direct TLS handshake to each active domain on port
+443 (stdlib `ssl`/`socket`, zero deps) and reads the peer certificate's
+`notAfter`. Reuses `RDAP_TIMEOUT_SECONDS` and the same
+`WARNING_THRESHOLD_DAYS`/urgency-bucketing logic (`threshold.py`) as the
+domain check — same watch list, same daily run, same message. A domain
+with nothing listening on 443 at all (`ConnectionRefusedError` or DNS
+resolution failure) is `no_https` and silently skipped, not reported —
+most watched domains don't necessarily run a web server. A connection
+*timeout*, or a server that responds but fails TLS/cert verification, is
+still a real failure and is reported under "Could not check."
+
+## Message format
+
+`notify.py`'s `Row(label, status, date)` + `build_message(rows, failed)`
+renders one compact table (code block, `|`-separated, short status words
+like `EXPIRED`, `HOLD`, `SOON (5d)`, `SSL SOON (5d)`) plus a one-line
+"Could not check" list. `cli.py` builds `rows` in priority order (domain
+expired, on hold, SSL expired, domain soon, SSL soon) before calling
+`build_message` — `notify.py` itself doesn't know or care whether a row is
+about a domain or a certificate, it just renders what it's given.
 
 ## Config & secrets
 
