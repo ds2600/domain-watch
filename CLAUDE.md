@@ -1,0 +1,99 @@
+# domain-expiry-watch — Project CLAUDE.md
+
+## What this is
+
+A single-purpose scheduled check: look up each watched domain's RDAP
+expiration date, and once a day send a Google Chat webhook notification
+listing anything expiring soon or already expired. There is no API, no
+server, no web UI, and no database — this project explicitly opts out of
+the global CLAUDE.md's API response envelope (§4) and MCP-endpoint (§1)
+rules, since those target request/response backends and don't apply to a
+oneshot CLI invoked by a systemd timer. Backup/restore, CSV import,
+additive-schema, and Tail Modal rules likewise don't apply — there's no
+datastore beyond a plain-text `domains.txt`, and the "job" here completes
+in seconds, not long enough to need a progress UI.
+
+## Stack
+
+Python 3 (3.9+ for `zoneinfo`), **standard library only at runtime** —
+`urllib`, `zoneinfo`, `json`, `datetime`, `logging`, `argparse`. No pip
+dependencies ship to production. `pytest` is a dev/test-only dependency
+(`requirements-dev.txt`).
+
+## Layout
+
+```
+domain_expiry_watch/   the package: cli.py (entry point), config.py,
+                        rdap.py, notify.py, logging_conf.py, threshold.py
+systemd/                .service (oneshot) + .timer unit files
+install.sh              idempotent installer, see README
+domains.txt             the watch list (not secret, lives in the repo)
+.env / .env.example     webhook URL + settings (.env is gitignored)
+data/                   runtime: cached RDAP bootstrap file
+logs/                   runtime: rotating log file
+tests/                  pytest, all network calls mocked
+docs/rdap-notes.md       RDAP implementation detail + TLD quirks log
+```
+
+## How scheduling works
+
+A systemd **timer**, not cron and not an internal sleep loop: `OnCalendar=
+*-*-* 08:00:00 America/New_York` fires a `Type=oneshot` service once a day.
+This is DST-aware and independent of the host's `/etc/localtime` — verify
+with `systemd-analyze calendar "*-*-* 08:00:00 America/New_York"`.
+`Persistent=true` on the timer means a run that was missed because the box
+was off still fires once at next boot, rather than silently skipping a
+day.
+
+## RDAP lookup design
+
+See `docs/rdap-notes.md` for the full bootstrap-caching and per-domain
+lookup flow, including how expiration dates are disambiguated and how
+failures are categorized. Summary: IANA's RDAP bootstrap registry maps TLD
+→ RDAP server; a cached copy is trusted for up to `RDAP_BOOTSTRAP_CACHE_HOURS`
+before refreshing; per-domain failures (unsupported TLD, 404, 429, malformed
+response, missing expiration event) are all handled as a reported "could
+not check" result, never a crash.
+
+## Config & secrets
+
+`domains.txt` (not secret — just a list of domains you own, committed to
+the repo) holds the watch list, one domain per line. A line can end with
+`/ignore` to pause checks on that domain without deleting it from the
+file. `.env` (gitignored, never committed) holds the one real secret —
+`CHAT_WEBHOOK_URL` — plus non-secret tunables (`WARNING_THRESHOLD_DAYS`,
+`TIMEZONE`, cache/timeout overrides). `.env.example` is the committed
+template; `.gitignore` covers `.env*` broadly and un-ignores just the
+template.
+
+## Logging
+
+Syslog-style format, explicit UTC (`logging.Formatter.converter =
+time.gmtime`, ISO 8601 `datefmt`), size-based rotation (`RotatingFileHandler`,
+1MB/5 backups — a daily oneshot run produces too little output per day for
+time-based rotation to make sense). `-q/--quiet` suppresses console output
+only; `-v`/`-vv` raise file/console verbosity respectively. The very first
+thing `cli.py:main()` logs on every invocation is the version line
+(`domain-expiry-watch v<version>`) — there's exactly one entry point, so
+no risk of this being duplicated or skipped elsewhere.
+
+## Conventions
+
+- Bump `domain_expiry_watch/__init__.py`'s `__version__` (SemVer) on every
+  functional change.
+- Every new feature ships with pytest coverage (all HTTP calls mocked —
+  tests never touch the real network). Run with `.venv/bin/python -m
+  pytest tests/ -q`.
+- No `--dry-run` flag needed: this tool doesn't mutate shared state in
+  bulk, it only reads RDAP and sends one notification per run.
+
+## Setup / local dev
+
+```
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest tests/ -q
+
+cp .env.example .env   # fill in a real CHAT_WEBHOOK_URL to test end-to-end
+.venv/bin/python -m domain_expiry_watch.cli -v
+```

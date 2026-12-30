@@ -1,0 +1,91 @@
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+
+from domain_expiry_watch import cli, rdap
+from conftest import SAMPLE_BOOTSTRAP
+
+
+def _write_project(tmp_path, domains_text, webhook_url="https://chat.googleapis.com/fake"):
+    (tmp_path / ".env").write_text(f"CHAT_WEBHOOK_URL={webhook_url}\nWARNING_THRESHOLD_DAYS=14\n")
+    (tmp_path / "domains.txt").write_text(domains_text)
+    os.makedirs(tmp_path / "data", exist_ok=True)
+    os.makedirs(tmp_path / "logs", exist_ok=True)
+    with open(tmp_path / "data" / "rdap_bootstrap_cache.json", "w") as f:
+        json.dump(SAMPLE_BOOTSTRAP, f)
+
+
+def _rdap_response_for(domain, days_from_now):
+    expires = datetime.now(timezone.utc) + timedelta(days=days_from_now)
+    return {
+        "events": [{"eventAction": "expiration", "eventDate": expires.isoformat().replace("+00:00", "Z")}]
+    }
+
+
+def test_mixed_run_produces_all_sections_and_skips_ignored(tmp_path, caplog):
+    _write_project(
+        tmp_path,
+        "ok.com\n"
+        "soon.com\n"
+        "gone.com\n"
+        "broken.zzz\n"
+        "paused.com /ignore\n",
+    )
+
+    def fake_lookup(domain, bootstrap, timeout=10.0):
+        if domain == "ok.com":
+            return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=400))
+        if domain == "soon.com":
+            return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=5))
+        if domain == "gone.com":
+            return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) - timedelta(days=3))
+        if domain == "broken.zzz":
+            return rdap.DomainResult(domain, error="unsupported TLD: .zzz")
+        raise AssertionError(f"should not look up ignored domain {domain}")
+
+    with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
+        with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=fake_lookup):
+            with mock.patch("domain_expiry_watch.cli.send_webhook", return_value=True) as sent:
+                with mock.patch("time.sleep"):
+                    exit_code = cli.main([])
+
+    assert exit_code == 1  # nonzero because broken.zzz failed
+    message = sent.call_args[0][1]
+    assert "soon.com" in message
+    assert "gone.com" in message
+    assert "broken.zzz" in message
+    assert "paused.com" not in message
+
+
+def test_clean_run_exit_code_zero(tmp_path):
+    _write_project(tmp_path, "ok.com\n")
+
+    def fake_lookup(domain, bootstrap, timeout=10.0):
+        return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=400))
+
+    with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
+        with mock.patch("domain_expiry_watch.cli.lookup_domain", side_effect=fake_lookup):
+            with mock.patch("domain_expiry_watch.cli.send_webhook") as sent:
+                exit_code = cli.main([])
+
+    assert exit_code == 0
+    sent.assert_not_called()  # nothing to report
+
+
+def test_bootstrap_unavailable_no_cache_sends_best_effort_notice(tmp_path, caplog):
+    (tmp_path / ".env").write_text("CHAT_WEBHOOK_URL=https://chat.googleapis.com/fake\n")
+    (tmp_path / "domains.txt").write_text("ok.com\n")
+    os.makedirs(tmp_path / "data", exist_ok=True)
+    os.makedirs(tmp_path / "logs", exist_ok=True)
+
+    with mock.patch("domain_expiry_watch.cli._project_root", return_value=str(tmp_path)):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("down")):
+            with mock.patch("domain_expiry_watch.cli.send_webhook", return_value=True) as sent:
+                with mock.patch("time.sleep"):
+                    with caplog.at_level("CRITICAL", logger="domain_expiry_watch"):
+                        exit_code = cli.main([])
+
+    assert exit_code == 1
+    assert any("bootstrap" in r.message.lower() for r in caplog.records)
+    sent.assert_called_once()

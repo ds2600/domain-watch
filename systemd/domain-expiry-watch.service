@@ -1,0 +1,13 @@
+[Unit]
+Description=domain-expiry-watch: check domain RDAP expiration and notify Google Chat
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=domainwatch
+Group=domainwatch
+WorkingDirectory=/opt/domain-expiry-watch
+EnvironmentFile=/opt/domain-expiry-watch/.env
+ExecStart=/opt/domain-expiry-watch/.venv/bin/python3 -m domain_expiry_watch.cli --quiet
+TimeoutStartSec=120

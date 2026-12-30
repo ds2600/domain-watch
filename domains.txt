@@ -1,0 +1,11 @@
+# domain-expiry-watch watch list
+#
+# One domain per line. Blank lines and lines starting with # are ignored.
+# Use the bare registrable domain (no scheme, no www, no path).
+#
+# Add "/ignore" after a domain to pause checks on it without deleting the
+# line (useful for a domain you're letting lapse on purpose, or testing):
+#   example-paused.net /ignore
+
+example.com
+example.org

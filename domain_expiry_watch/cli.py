@@ -1,0 +1,111 @@
+"""Entry point: python3 -m domain_expiry_watch.cli"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from . import __version__
+from .config import load_config
+from .logging_conf import setup_logging
+from .notify import build_message, send_webhook
+from .rdap import BootstrapUnavailableError, load_bootstrap, lookup_domain
+from .threshold import ALREADY_EXPIRED, EXPIRING_SOON, classify, days_remaining as compute_days_remaining
+
+INTER_DOMAIN_DELAY_SECONDS = 1.0
+
+
+def _project_root() -> str:
+    # domain_expiry_watch/cli.py -> domain_expiry_watch/ -> project root
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Check watched domains' RDAP expiration and notify Google Chat.")
+    parser.add_argument("-q", "--quiet", action="store_true", help="suppress console output (file log still written)")
+    parser.add_argument("-v", "--verbose", action="count", default=0, help="increase verbosity (-v file debug, -vv console debug)")
+    args = parser.parse_args(argv)
+
+    root = _project_root()
+    logger = setup_logging(os.path.join(root, "logs"), verbose=args.verbose, quiet=args.quiet)
+    logger.info("domain-expiry-watch v%s", __version__)
+
+    config = load_config(root)
+
+    if not config.chat_webhook_url:
+        logger.critical("CHAT_WEBHOOK_URL is not set in .env — cannot send notifications")
+        return 1
+
+    for entry in config.domains:
+        if entry.parse_error:
+            logger.warning("domains.txt line %d: %s (skipping)", entry.line_no, entry.parse_error)
+        elif entry.ignored:
+            logger.debug("Skipping ignored domain: %s", entry.domain)
+
+    active_domains = [e.domain for e in config.domains if e.ignored is False]
+
+    cache_path = os.path.join(root, "data", "rdap_bootstrap_cache.json")
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    try:
+        bootstrap = load_bootstrap(
+            cache_path,
+            cache_hours=config.rdap_bootstrap_cache_hours,
+            timeout=config.rdap_timeout_seconds,
+        )
+    except BootstrapUnavailableError as exc:
+        logger.critical("%s", exc)
+        send_webhook(
+            config.chat_webhook_url,
+            "*Domain Expiry Watch*\n\nCheck skipped: the RDAP bootstrap registry could not be loaded "
+            "(no network and no cached copy).",
+        )
+        return 1
+
+    tz = ZoneInfo(config.timezone)
+    today = datetime.now(tz).date()
+
+    expiring_soon = []
+    already_expired = []
+    failed = []
+
+    for i, domain in enumerate(active_domains):
+        result = lookup_domain(domain, bootstrap, timeout=config.rdap_timeout_seconds)
+        if i > 0:
+            time.sleep(INTER_DOMAIN_DELAY_SECONDS)
+
+        if result.error:
+            logger.warning("Lookup failed for %s: %s", domain, result.error)
+            failed.append((domain, result.error))
+            continue
+
+        days = compute_days_remaining(result.expires_at, today, tz)
+        exp_str = result.expires_at.astimezone(tz).date().isoformat()
+        bucket = classify(days, config.warning_threshold_days)
+
+        if bucket == ALREADY_EXPIRED:
+            logger.info("%s already expired %d day(s) ago (%s)", domain, abs(days), exp_str)
+            already_expired.append((domain, days, exp_str))
+        elif bucket == EXPIRING_SOON:
+            logger.info("%s expires in %d day(s) (%s)", domain, days, exp_str)
+            expiring_soon.append((domain, days, exp_str))
+        else:
+            logger.info("%s OK, expires in %d day(s) (%s)", domain, days, exp_str)
+
+    message = build_message(expiring_soon, already_expired, failed)
+    if message:
+        sent = send_webhook(config.chat_webhook_url, message)
+        if sent:
+            logger.info("Notification sent to Google Chat")
+        else:
+            logger.error("Failed to send notification to Google Chat")
+    else:
+        logger.info("No warnings or failures today — nothing to send")
+
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
