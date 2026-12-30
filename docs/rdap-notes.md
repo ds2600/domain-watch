@@ -68,16 +68,31 @@ $ curl -s https://rdap.verisign.com/com/v1/domain/breeze-line.com | jq '.status,
 
 `AT_RISK_STATUSES` in `rdap.py` is the set of RDAP/EPP status values treated
 as expired, full stop, regardless of the listed expiration date: `client
-hold`, `server hold`, `pending delete`, `redemption period`, `client renew
-prohibited`, `server renew prohibited`. Any domain carrying one of these
-shows up in the Chat table as `EXPIRED (<status>)` every day, regardless of
-what the date math says — including a far-out "OK" date, which is exactly
-the case this was built to catch. There's no separate "at risk" tier and no
-hedging about whether it's really expired: a `client hold` domain isn't
-resolving, so it's reported as expired. Deliberately *not* flagged: locks
-like `client transfer prohibited` / `client update prohibited` / `client
-delete prohibited` — those are normal anti-hijacking protections on a
-healthy domain, not a problem.
+hold`, `server hold`, `pending delete`, `redemption period`. Any domain
+carrying one of these shows up in the Chat message as `EXPIRED (<status>)`
+every day, regardless of what the date math says — including a far-out
+"OK" date, which is exactly the case this was built to catch. Since the
+listed expiration date is the misleading part for these, the date shown
+next to an `EXPIRED (<status>)` line is RDAP's `last changed` event instead
+(when that status was last touched), not the expiration date.
+
+Deliberately *not* flagged, all verified against real domains to avoid
+false positives: `client transfer prohibited` / `client update prohibited`
+/ `client delete prohibited` / **`client renew prohibited` /
+`server renew prohibited`** — registrars commonly bundle all four or five
+of these together as a routine anti-hijacking lock on a perfectly healthy
+domain. Confirmed live:
+
+```
+$ curl -s https://rdap.verisign.com/com/v1/domain/metrocast.com | jq '.status, .events[] | select(.eventAction=="last changed")'
+["client delete prohibited", "client renew prohibited", "client transfer prohibited", "client update prohibited"]
+{"eventAction": "last changed", "eventDate": "2023-01-04T20:39:49Z"}
+```
+
+`metrocast.com`/`.net` are both locked exactly like this since 2023 and are
+completely healthy — `client renew prohibited` here says nothing about
+whether the domain can actually renew when the time comes; it was an
+earlier mistake in this tool to treat it as a trouble signal.
 
 ## Other known TLD quirks encountered
 

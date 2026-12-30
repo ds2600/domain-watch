@@ -23,13 +23,18 @@ logger = logging.getLogger("domain_expiry_watch")
 # clientHold/serverHold for non-payment -- so a domain can show a year of
 # runway while already not resolving. See docs/rdap-notes.md.
 # Normalized (lowercased, spaces/hyphens stripped) for comparison.
+#
+# clientRenewProhibited/serverRenewProhibited are deliberately NOT included:
+# verified live that registrars commonly bundle it with
+# client{Delete,Transfer,Update}Prohibited as a routine anti-hijacking lock
+# on a perfectly healthy domain (e.g. metrocast.com/.net, locked since 2023),
+# unrelated to expiration. Only statuses that mean the domain is actually
+# down or being deleted right now belong here.
 AT_RISK_STATUSES = {
     "clienthold",
     "serverhold",
     "pendingdelete",
     "redemptionperiod",
-    "clientrenewprohibited",
-    "serverrenewprohibited",
 }
 
 
@@ -47,6 +52,7 @@ class DomainResult:
     expires_at: Optional[datetime] = None
     error: Optional[str] = None
     status: list = None
+    last_changed: Optional[datetime] = None
 
     def __post_init__(self):
         if self.status is None:
@@ -123,22 +129,25 @@ def load_bootstrap(cache_path: str, cache_hours: float, timeout: float) -> dict:
     return tld_map
 
 
-def _extract_expiration(rdap_json: dict) -> Optional[datetime]:
+def _extract_event_date(rdap_json: dict, action: str) -> Optional[datetime]:
+    """Latest eventDate among events matching the given eventAction, or None."""
     events = rdap_json.get("events") or []
-    expiry_dates = []
+    dates = []
     for event in events:
-        if event.get("eventAction") == "expiration":
+        if event.get("eventAction") == action:
             raw_date = event.get("eventDate")
             if not raw_date:
                 continue
             normalized = raw_date.replace("Z", "+00:00")
             try:
-                expiry_dates.append(datetime.fromisoformat(normalized))
+                dates.append(datetime.fromisoformat(normalized))
             except ValueError:
                 continue
-    if not expiry_dates:
-        return None
-    return max(expiry_dates)
+    return max(dates) if dates else None
+
+
+def _extract_expiration(rdap_json: dict) -> Optional[datetime]:
+    return _extract_event_date(rdap_json, "expiration")
 
 
 def lookup_domain(domain: str, bootstrap: dict, timeout: float = 10.0) -> DomainResult:
@@ -174,6 +183,9 @@ def lookup_domain(domain: str, bootstrap: dict, timeout: float = 10.0) -> Domain
         if expires_at is None:
             return DomainResult(domain=domain, error="no expiration event in RDAP response")
         domain_status = [str(s) for s in (rdap_json.get("status") or [])]
-        return DomainResult(domain=domain, expires_at=expires_at, status=domain_status)
+        last_changed = _extract_event_date(rdap_json, "last changed")
+        return DomainResult(
+            domain=domain, expires_at=expires_at, status=domain_status, last_changed=last_changed
+        )
 
     return DomainResult(domain=domain, error=last_error or "RDAP lookup failed")

@@ -92,8 +92,16 @@ def main(argv=None) -> int:
             # listed date a year out) while the registrar holds it for
             # non-payment. That's still expired in every way that matters,
             # so it's reported as expired, not as a separate softer bucket.
-            logger.warning("%s is EXPIRED (status: %s)", domain, ", ".join(risk_statuses))
-            on_hold.append((domain, ", ".join(risk_statuses), exp_str))
+            # The listed expiration date is the misleading part here, so
+            # show when the status actually last changed instead, if known.
+            if result.last_changed:
+                status_date = result.last_changed.astimezone(tz).date().isoformat()
+            else:
+                status_date = exp_str
+            logger.warning(
+                "%s is EXPIRED (status: %s, last changed %s)", domain, ", ".join(risk_statuses), status_date
+            )
+            on_hold.append((domain, ", ".join(risk_statuses), status_date))
         elif bucket == ALREADY_EXPIRED:
             logger.info("%s already expired %d day(s) ago (%s)", domain, abs(days), exp_str)
             already_expired.append((domain, days, exp_str))

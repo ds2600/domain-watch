@@ -17,10 +17,12 @@ SAMPLE_BOOTSTRAP = {
 }
 
 
-def sample_rdap_response(expiration_dates, status=None):
+def sample_rdap_response(expiration_dates, status=None, last_changed=None):
     events = [{"eventAction": "registration", "eventDate": "2020-01-01T00:00:00Z"}]
     for d in expiration_dates:
         events.append({"eventAction": "expiration", "eventDate": d})
+    if last_changed:
+        events.append({"eventAction": "last changed", "eventDate": last_changed})
     return {
         "objectClassName": "domain",
         "ldhName": "example.com",

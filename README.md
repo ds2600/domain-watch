@@ -85,28 +85,31 @@ set it back to `14`.
 
 ## 5. What a Chat alert looks like
 
-One daily message. A table of every domain that's expired, on hold, or
+One daily message, one line per domain that's expired, on hold, or
 expiring soon, plus a one-line list of anything that couldn't be checked.
-Nothing is sent if there's nothing to report.
+Nothing is sent if there's nothing to report. No fixed-width table — it
+looks fine on desktop but wraps and breaks alignment on mobile Chat.
 
 ```
-Domain           Status                 Expiration
----------------  ---------------------  ----------
-gonedomain.com   EXPIRED                2026-12-27
-helddomain.com   EXPIRED (client hold)  2027-12-29
-mydomain.com     EXPIRING (5d)          2027-01-04
+*gonedomain.com*: EXPIRED — 2026-12-27
+*helddomain.com*: EXPIRED (client hold) — 2026-12-30
+*mydomain.com*: EXPIRING (5d) — 2027-01-04
 
 Could not check: typo-domain.zzz (unsupported TLD: .zzz)
 ```
 
-Rows are sorted most urgent first: expired, then on hold, then expiring
-soon. **`EXPIRED (client hold)` means exactly that — expired** — even
-though the `Expiration` column shows a future date. Verisign (and some
-other `.com`/`.net` registries) auto-renews an unpaid domain at expiration
-and pushes that date a year forward while the registrar holds it for
-non-payment; the domain still isn't resolving. The `Status` column is what
-to trust, not the date, for any row with a status in parentheses. See
-`docs/rdap-notes.md` for the exact status values this checks for.
+Lines are sorted most urgent first: expired, then on hold, then expiring
+soon. **`EXPIRED (client hold)` means exactly that — expired.** For a row
+with a status in parentheses, the date shown is when that status last
+changed — *not* the registry's listed expiration date, which is exactly
+the misleading number that motivated this: Verisign (and some other
+`.com`/`.net` registries) auto-renews an unpaid domain at expiration and
+pushes its listed expiration a year forward while the registrar holds it
+for non-payment, so the real expiration date would just be a confusing
+number to show next to "EXPIRED." See `docs/rdap-notes.md` for the exact
+status values this checks for, and why `client/serverRenewProhibited`
+deliberately isn't one of them — it's a routine anti-hijacking lock
+registrars bundle onto perfectly healthy domains, not a sign of trouble.
 
 ## 6. Updating
 

@@ -60,10 +60,13 @@ auto-renew a `.com`/`.net` domain at expiration (pushing the listed date a
 full year out) while the registrar places it on `client hold` for
 non-payment — that domain is expired in every way that matters regardless
 of the date RDAP lists. `rdap.py` captures the RDAP `status` array and any
-domain carrying a status in `AT_RISK_STATUSES` is reported as `EXPIRED
-(<status>)` in the Chat message, full stop — not a softer "at risk" label,
-and never with commentary second-guessing the date. See
-`docs/rdap-notes.md` for the real example that motivated this.
+domain carrying a status in `AT_RISK_STATUSES` (`client hold`, `server
+hold`, `pending delete`, `redemption period` — deliberately *not*
+`client/serverRenewProhibited`, which is a routine anti-hijacking lock on
+healthy domains, confirmed against real false positives) is reported as
+`EXPIRED (<status>)` in the Chat message, full stop. The date shown next
+to it is RDAP's `last changed` event, not the misleading listed expiration.
+See `docs/rdap-notes.md` for the real examples that motivated this.
 
 ## Config & secrets
 

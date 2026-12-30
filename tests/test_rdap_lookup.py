@@ -94,6 +94,47 @@ def test_multiple_statuses_only_at_risk_ones_surfaced(make_response):
     assert result.at_risk_statuses == ["server hold"]
 
 
+def test_renew_prohibited_bundle_is_not_at_risk(make_response):
+    # Regression: verified live against metrocast.com/.net, both locked since
+    # 2023 with exactly this four-status bundle and perfectly healthy --
+    # client/serverRenewProhibited is a routine anti-hijacking lock, not a
+    # sign of trouble, and must never be flagged on its own.
+    resp = sample_rdap_response(
+        ["2028-02-01T05:00:00Z"],
+        status=[
+            "client delete prohibited",
+            "client renew prohibited",
+            "client transfer prohibited",
+            "client update prohibited",
+        ],
+    )
+    with mock.patch("urllib.request.urlopen", return_value=make_response(200, resp)):
+        result = rdap.lookup_domain("example.com", SAMPLE_BOOTSTRAP_MAP())
+
+    assert result.at_risk_statuses == []
+
+
+def test_last_changed_captured_for_at_risk_domain(make_response):
+    resp = sample_rdap_response(
+        ["2027-12-29T20:41:11Z"], status=["client hold"], last_changed="2026-12-30T08:38:30Z"
+    )
+    with mock.patch("urllib.request.urlopen", return_value=make_response(200, resp)):
+        result = rdap.lookup_domain("example.com", SAMPLE_BOOTSTRAP_MAP())
+
+    assert result.last_changed is not None
+    assert result.last_changed.year == 2026
+    assert result.last_changed.month == 12
+    assert result.last_changed.day == 30
+
+
+def test_last_changed_absent_when_not_in_response(make_response):
+    resp = sample_rdap_response(["2026-06-15T00:00:00Z"])
+    with mock.patch("urllib.request.urlopen", return_value=make_response(200, resp)):
+        result = rdap.lookup_domain("example.com", SAMPLE_BOOTSTRAP_MAP())
+
+    assert result.last_changed is None
+
+
 def test_retry_then_succeed(make_response):
     resp = sample_rdap_response(["2026-06-15T00:00:00Z"])
     good = make_response(200, resp)
