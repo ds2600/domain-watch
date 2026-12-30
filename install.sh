@@ -47,9 +47,11 @@ fi
 # user and crash the service at the systemd CHDIR step. None of this is
 # secret -- force it back to root-owned and world-readable/traversable so
 # any service user can run it, regardless of who owned the source checkout.
+# .venv is excluded: it may already exist from a prior run, and this would
+# strip the executable bit off its own pip/python3 scripts on every re-run.
 chown -R root:root "$PREFIX"
-find "$PREFIX" -type d -exec chmod 755 {} +
-find "$PREFIX" -type f -exec chmod 644 {} +
+find "$PREFIX" -path "$PREFIX/.venv" -prune -o -type d -exec chmod 755 {} +
+find "$PREFIX" -path "$PREFIX/.venv" -prune -o -type f -exec chmod 644 {} +
 chmod 755 "$PREFIX/install.sh"
 
 mkdir -p "$PREFIX/data" "$PREFIX/logs"
