@@ -69,6 +69,7 @@ def main(argv=None) -> int:
 
     expiring_soon = []
     already_expired = []
+    on_hold = []
     failed = []
 
     for i, domain in enumerate(active_domains):
@@ -84,6 +85,14 @@ def main(argv=None) -> int:
         days = compute_days_remaining(result.expires_at, today, tz)
         exp_str = result.expires_at.astimezone(tz).date().isoformat()
         bucket = classify(days, config.warning_threshold_days)
+        risk_statuses = result.at_risk_statuses
+
+        if risk_statuses:
+            logger.warning(
+                "%s has at-risk status %s (listed expiration %s, %d day(s) out — may not reflect reality)",
+                domain, risk_statuses, exp_str, days,
+            )
+            on_hold.append((domain, ", ".join(risk_statuses), exp_str))
 
         if bucket == ALREADY_EXPIRED:
             logger.info("%s already expired %d day(s) ago (%s)", domain, abs(days), exp_str)
@@ -91,10 +100,10 @@ def main(argv=None) -> int:
         elif bucket == EXPIRING_SOON:
             logger.info("%s expires in %d day(s) (%s)", domain, days, exp_str)
             expiring_soon.append((domain, days, exp_str))
-        else:
+        elif not risk_statuses:
             logger.info("%s OK, expires in %d day(s) (%s)", domain, days, exp_str)
 
-    message = build_message(expiring_soon, already_expired, failed)
+    message = build_message(expiring_soon, already_expired, on_hold, failed)
     if message:
         sent = send_webhook(config.chat_webhook_url, message)
         if sent:

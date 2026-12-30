@@ -90,6 +90,9 @@ Domain Expiry Watch
 Already expired:
 - gonedomain.com expired 3 day(s) ago (on 2026-12-27)
 
+On hold / renewal at risk:
+- helddomain.com: status is client hold (listed expiration 2027-12-29 may not reflect reality)
+
 Expiring soon:
 - mydomain.com expires in 5 day(s) (on 2027-01-04)
 
@@ -97,11 +100,24 @@ Could not check:
 - typo-domain.zzz: unsupported TLD: .zzz
 ```
 
-"Already expired" and "Expiring soon" are always separated — an already-
-expired domain is a more urgent, qualitatively different problem than one
-that's merely approaching its renewal date. "Could not check" covers
-lookup failures (bad TLD, network error, unexpected RDAP response) so a
-broken check doesn't just silently disappear.
+Each section only appears if something belongs in it. "Already expired"
+and "Expiring soon" are always separated — an already-expired domain is a
+more urgent, qualitatively different problem than one that's merely
+approaching its renewal date.
+
+**"On hold / renewal at risk" is important and easy to miss**: some
+registries (notably Verisign for `.com`/`.net`) auto-renew a domain at
+expiration and push its listed expiration date a full year forward *even
+if nobody paid*, while the registrar separately puts it on `client hold`
+(stops it resolving) for non-payment. That means a domain can show "365
+days left" while it's already down today. This tool checks the domain's
+RDAP status flags independently of the date for exactly this reason — see
+`docs/rdap-notes.md` for the full list of status values treated as "at
+risk."
+
+"Could not check" covers lookup failures (bad TLD, network error,
+unexpected RDAP response) so a broken check doesn't just silently
+disappear.
 
 ## 6. Updating
 

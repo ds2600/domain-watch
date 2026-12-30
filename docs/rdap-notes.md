@@ -42,12 +42,49 @@ known to be stricter about request rates). No concurrency — a personal
 domain list doesn't need it, and serial keeps the implementation and tests
 simple.
 
-## Known TLD quirks encountered
+## RDAP `status` vs the `expiration` event — don't trust the date alone
 
-_(Add entries here as you discover TLD-specific RDAP behavior that doesn't
-fit the general-case handling above — e.g. a registry that returns HTML
-instead of JSON on certain errors, or a ccTLD without RDAP support at all.)_
+**This is the reason `rdap.py` tracks `status` at all, not just the
+expiration date.** When a `.com`/`.net` domain isn't renewed, Verisign's
+registry auto-renews it on the registrant's behalf at the anniversary date
+and pushes the RDAP `expiration` event a full year forward — regardless of
+whether anyone actually paid. The registrar separately places the domain
+on `client hold` (or `server hold`) to stop it resolving, as the signal
+that it's actually in trouble. The practical effect: a domain can show
+e.g. "364 days until expiration" while it has already stopped resolving
+*today*.
 
-None recorded yet. Before fully trusting the daily automation for a new
-domain, it's worth doing one manual `curl` of its RDAP endpoint to confirm
-the shape of the response matches what's assumed here.
+Confirmed live against a real domain in this watch list:
+
+```
+$ curl -s https://rdap.verisign.com/com/v1/domain/breeze-line.com | jq '.status, .events'
+["client hold"]
+[
+  {"eventAction": "registration", "eventDate": "2020-12-29T20:41:11Z"},
+  {"eventAction": "expiration",   "eventDate": "2027-12-29T20:41:11Z"},
+  ...
+]
+```
+
+`AT_RISK_STATUSES` in `rdap.py` is the set of RDAP/EPP status values treated
+as "this domain is in real trouble right now, independent of the listed
+expiration date": `client hold`, `server hold`, `pending delete`,
+`redemption period`, `client renew prohibited`, `server renew prohibited`.
+Any domain carrying one of these is surfaced in its own "On hold / renewal
+at risk" Chat section every day regardless of what bucket its expiration
+date falls into — including "OK" / far-out dates, which is exactly the case
+this was built to catch. Deliberately *not* flagged: locks like `client
+transfer prohibited` / `client update prohibited` / `client delete
+prohibited` — those are normal anti-hijacking protections on a healthy
+domain, not a problem.
+
+## Other known TLD quirks encountered
+
+_(Add entries here as you discover further TLD-specific RDAP behavior that
+doesn't fit the general-case handling above — e.g. a registry that returns
+HTML instead of JSON on certain errors, or a ccTLD without RDAP support at
+all.)_
+
+Before fully trusting the daily automation for a new domain, it's worth
+doing one manual `curl` of its RDAP endpoint to confirm the shape of the
+response (and its `status` values) match what's assumed here.

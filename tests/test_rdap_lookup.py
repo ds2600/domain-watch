@@ -63,6 +63,37 @@ def test_malformed_json(make_response):
     assert "malformed JSON" in result.error
 
 
+def test_status_captured_and_normal_status_not_at_risk(make_response):
+    resp = sample_rdap_response(["2026-06-15T00:00:00Z"], status=["active"])
+    with mock.patch("urllib.request.urlopen", return_value=make_response(200, resp)):
+        result = rdap.lookup_domain("example.com", SAMPLE_BOOTSTRAP_MAP())
+
+    assert result.status == ["active"]
+    assert result.at_risk_statuses == []
+
+
+def test_client_hold_flagged_as_at_risk(make_response):
+    # This is the real-world quirk that motivated this check: a registry can
+    # auto-renew a .com domain at expiration (pushing the listed expiration a
+    # full year out) while the registrar places it on "client hold" for
+    # non-payment -- so the domain can be in active trouble *right now* while
+    # its expiration date alone says there's a year of runway left.
+    resp = sample_rdap_response(["2027-12-29T20:41:11Z"], status=["client hold"])
+    with mock.patch("urllib.request.urlopen", return_value=make_response(200, resp)):
+        result = rdap.lookup_domain("example.com", SAMPLE_BOOTSTRAP_MAP())
+
+    assert result.error is None
+    assert result.at_risk_statuses == ["client hold"]
+
+
+def test_multiple_statuses_only_at_risk_ones_surfaced(make_response):
+    resp = sample_rdap_response(["2026-06-15T00:00:00Z"], status=["client transfer prohibited", "server hold"])
+    with mock.patch("urllib.request.urlopen", return_value=make_response(200, resp)):
+        result = rdap.lookup_domain("example.com", SAMPLE_BOOTSTRAP_MAP())
+
+    assert result.at_risk_statuses == ["server hold"]
+
+
 def test_retry_then_succeed(make_response):
     resp = sample_rdap_response(["2026-06-15T00:00:00Z"])
     good = make_response(200, resp)

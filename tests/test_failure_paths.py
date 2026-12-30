@@ -29,6 +29,7 @@ def test_mixed_run_produces_all_sections_and_skips_ignored(tmp_path, caplog):
         "ok.com\n"
         "soon.com\n"
         "gone.com\n"
+        "held.com\n"
         "broken.zzz\n"
         "paused.com /ignore\n",
     )
@@ -40,6 +41,13 @@ def test_mixed_run_produces_all_sections_and_skips_ignored(tmp_path, caplog):
             return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) + timedelta(days=5))
         if domain == "gone.com":
             return rdap.DomainResult(domain, expires_at=datetime.now(timezone.utc) - timedelta(days=3))
+        if domain == "held.com":
+            # Listed expiration looks fine (a year out), but status says otherwise.
+            return rdap.DomainResult(
+                domain,
+                expires_at=datetime.now(timezone.utc) + timedelta(days=365),
+                status=["client hold"],
+            )
         if domain == "broken.zzz":
             return rdap.DomainResult(domain, error="unsupported TLD: .zzz")
         raise AssertionError(f"should not look up ignored domain {domain}")
@@ -54,6 +62,8 @@ def test_mixed_run_produces_all_sections_and_skips_ignored(tmp_path, caplog):
     message = sent.call_args[0][1]
     assert "soon.com" in message
     assert "gone.com" in message
+    assert "held.com" in message
+    assert "client hold" in message
     assert "broken.zzz" in message
     assert "paused.com" not in message
 

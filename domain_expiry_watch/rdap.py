@@ -16,6 +16,26 @@ USER_AGENT = "domain-expiry-watch/0.1 (+https://github.com/; contact admin)"
 
 logger = logging.getLogger("domain_expiry_watch")
 
+# RDAP/EPP domain status values that mean the domain is in real trouble right
+# now, independent of what its listed expiration date says. Registries
+# commonly auto-renew a .com/.net domain at expiration (pushing the RDAP
+# "expiration" event a full year out) while the registrar places it on
+# clientHold/serverHold for non-payment -- so a domain can show a year of
+# runway while already not resolving. See docs/rdap-notes.md.
+# Normalized (lowercased, spaces/hyphens stripped) for comparison.
+AT_RISK_STATUSES = {
+    "clienthold",
+    "serverhold",
+    "pendingdelete",
+    "redemptionperiod",
+    "clientrenewprohibited",
+    "serverrenewprohibited",
+}
+
+
+def _normalize_status(status: str) -> str:
+    return status.lower().replace(" ", "").replace("-", "").replace("_", "")
+
 
 class BootstrapUnavailableError(Exception):
     """Raised when the RDAP bootstrap registry can't be loaded at all (no fresh fetch, no cache)."""
@@ -26,6 +46,15 @@ class DomainResult:
     domain: str
     expires_at: Optional[datetime] = None
     error: Optional[str] = None
+    status: list = None
+
+    def __post_init__(self):
+        if self.status is None:
+            self.status = []
+
+    @property
+    def at_risk_statuses(self) -> list:
+        return [s for s in self.status if _normalize_status(s) in AT_RISK_STATUSES]
 
 
 def _http_get_json(url: str, timeout: float, retries: int = 1):
@@ -144,6 +173,7 @@ def lookup_domain(domain: str, bootstrap: dict, timeout: float = 10.0) -> Domain
         expires_at = _extract_expiration(rdap_json)
         if expires_at is None:
             return DomainResult(domain=domain, error="no expiration event in RDAP response")
-        return DomainResult(domain=domain, expires_at=expires_at)
+        domain_status = [str(s) for s in (rdap_json.get("status") or [])]
+        return DomainResult(domain=domain, expires_at=expires_at, status=domain_status)
 
     return DomainResult(domain=domain, error=last_error or "RDAP lookup failed")

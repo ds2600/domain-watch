@@ -9,12 +9,14 @@ import urllib.request
 logger = logging.getLogger("domain_expiry_watch")
 
 
-def build_message(expiring_soon: list, already_expired: list, failed: list) -> str:
+def build_message(expiring_soon: list, already_expired: list, on_hold: list, failed: list) -> str:
     """Each item in expiring_soon/already_expired is (domain, days_remaining, expires_at_str).
+    Each item in on_hold is (domain, status_description, listed_expires_at_str) -- flagged because
+    its RDAP status (e.g. client hold) means it may already be in trouble regardless of that date.
     Each item in failed is (domain, error_message).
     Returns "" if there's nothing to report (caller should skip sending).
     """
-    if not expiring_soon and not already_expired and not failed:
+    if not expiring_soon and not already_expired and not on_hold and not failed:
         return ""
 
     sections = []
@@ -22,6 +24,13 @@ def build_message(expiring_soon: list, already_expired: list, failed: list) -> s
     if already_expired:
         lines = [f"- *{d}* expired {abs(days)} day(s) ago (on {exp})" for d, days, exp in already_expired]
         sections.append("*Already expired:*\n" + "\n".join(lines))
+
+    if on_hold:
+        lines = [
+            f"- *{d}*: status is {status} (listed expiration {exp} may not reflect reality)"
+            for d, status, exp in on_hold
+        ]
+        sections.append("*On hold / renewal at risk:*\n" + "\n".join(lines))
 
     if expiring_soon:
         lines = [f"- *{d}* expires in {days} day(s) (on {exp})" for d, days, exp in expiring_soon]

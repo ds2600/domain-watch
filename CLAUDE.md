@@ -55,6 +55,14 @@ before refreshing; per-domain failures (unsupported TLD, 404, 429, malformed
 response, missing expiration event) are all handled as a reported "could
 not check" result, never a crash.
 
+**The expiration date alone is not trustworthy.** Registries commonly
+auto-renew a `.com`/`.net` domain at expiration (pushing the listed date a
+full year out) while the registrar places it on `client hold` for
+non-payment — so `rdap.py` also captures the RDAP `status` array and flags
+any domain carrying an "at risk" status (`AT_RISK_STATUSES` in `rdap.py`)
+in its own Chat section, independent of what bucket its date falls into.
+See `docs/rdap-notes.md` for the real example that motivated this.
+
 ## Config & secrets
 
 `domains.txt` (not secret — just a list of domains you own, committed to
